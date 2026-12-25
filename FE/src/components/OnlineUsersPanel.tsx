@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from "react";
-import { Check, Send, Swords, Users } from "lucide-react";
+import { Check, Send, Swords, UserCheck, Users } from "lucide-react";
 import { OnlineUserStatus, PublicOnlineUser } from "../types/game";
 
 interface OnlineUsersPanelProps {
   users: PublicOnlineUser[];
   myToken: string;
+  myName: string;
   currentRoomId?: string;
   roomFull?: boolean;
   isConnected: boolean;
   onInvite: (targetToken: string) => void;
-  compact?: boolean;
+  fullHeight?: boolean;
 }
 
 const STATUS_PRIORITY: Record<OnlineUserStatus, number> = {
@@ -23,7 +24,7 @@ function renderStatusLabel(status: OnlineUserStatus) {
   switch (status) {
     case "lobby":
       return {
-        text: "Đang ở sảnh",
+        text: "Đang rảnh ở sảnh",
         dot: "bg-lime-400",
         badge: "text-lime-300 bg-lime-500/15 border-lime-500/30",
       };
@@ -51,21 +52,40 @@ function renderStatusLabel(status: OnlineUserStatus) {
 export const OnlineUsersPanel: React.FC<OnlineUsersPanelProps> = ({
   users,
   myToken,
+  myName,
   currentRoomId,
   roomFull = false,
   isConnected,
   onInvite,
-  compact = false,
+  fullHeight = false,
 }) => {
   const [recentlyInvited, setRecentlyInvited] = useState<Record<string, boolean>>({});
 
-  const otherUsers = useMemo(() => {
-    return users
+  // Deduplicate strictly by token & separate self vs other online players
+  const { meEntry, otherUsers, totalOnline } = useMemo(() => {
+    const uniqueMap = new Map<string, PublicOnlineUser>();
+    for (const u of users) {
+      if (u?.token) uniqueMap.set(u.token, u);
+    }
+
+    const me = uniqueMap.get(myToken) ?? null;
+    const others = Array.from(uniqueMap.values())
       .filter((u) => u.token !== myToken)
       .sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
-  }, [users, myToken]);
+
+    const count = isConnected
+      ? others.length + 1
+      : uniqueMap.size;
+
+    return {
+      meEntry: me,
+      otherUsers: others,
+      totalOnline: count,
+    };
+  }, [users, myToken, isConnected]);
 
   const handleClickInvite = (targetToken: string) => {
+    if (targetToken === myToken) return;
     onInvite(targetToken);
     setRecentlyInvited((prev) => ({ ...prev, [targetToken]: true }));
     setTimeout(() => {
@@ -73,35 +93,63 @@ export const OnlineUsersPanel: React.FC<OnlineUsersPanelProps> = ({
     }, 4000);
   };
 
+  const myStatus = renderStatusLabel(meEntry?.status ?? "lobby");
+
   return (
-    <div className="bg-[#170801] border border-[#5c3110] rounded-2xl p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-extrabold text-[#ffd000] text-sm">
+    <div
+      className={`bg-[#240e02]/90 border-2 border-[#7c4514] rounded-2xl p-3.5 sm:p-4 flex flex-col gap-2.5 shadow-xl ${
+        fullHeight ? "h-full min-h-0" : ""
+      }`}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#4f2808] shrink-0">
+        <div className="flex items-center gap-2 font-black text-[#ffd000] text-sm">
           <Users className="w-4 h-4 text-lime-400" />
-          <span>Người Chơi Đang Online ({users.length})</span>
+          <span>Đang Online ({totalOnline})</span>
         </div>
-        <span className="text-[11px] text-[#c7953b] font-semibold">
+        <span className="text-[11px] text-[#c7953b] font-bold">
           {otherUsers.length > 0
-            ? `${otherUsers.length} người có thể thách đấu`
-            : "Chỉ có mình bạn"}
+            ? `${otherUsers.length} người chơi khác`
+            : "0 đối thủ khác"}
         </span>
       </div>
 
-      {!isConnected ? (
-        <div className="text-xs text-amber-200/70 py-3 text-center">
-          Đang kết nối danh sách người chơi online...
+      {/* Self Identity Row (Never shows an Invite button!) */}
+      {isConnected && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#341604]/85 border border-[#8c5219]/70 shrink-0">
+          <div className="min-w-0 flex items-center gap-2">
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${myStatus.dot}`} />
+            <div className="min-w-0">
+              <div className="font-extrabold text-xs sm:text-sm text-[#ffd000] truncate">
+                {meEntry?.name || myName}
+              </div>
+              <div className="text-[10px] text-amber-200/75">{myStatus.text}</div>
+            </div>
+          </div>
+          <span className="px-2 py-0.5 rounded-md bg-[#ffd000]/15 border border-[#ffd000]/40 text-[#ffd000] text-[11px] font-black flex items-center gap-1 shrink-0">
+            <UserCheck className="w-3 h-3" />
+            Bạn
+          </span>
         </div>
-      ) : otherUsers.length === 0 ? (
-        <div className="rounded-xl bg-[#220d02]/80 border border-dashed border-[#5c3110] px-3.5 py-3 text-xs text-amber-200/75 text-center">
-          Hiện chưa có người chơi khác đang online. Mở thêm 1 tab trình duyệt hoặc gửi link web cho bạn bè để thấy nhau ngay tại đây!
-        </div>
-      ) : (
-        <div
-          className={`grid grid-cols-1 ${
-            compact ? "" : "sm:grid-cols-2"
-          } gap-2 max-h-52 overflow-y-auto pr-1`}
-        >
-          {otherUsers.map((u) => {
+      )}
+
+      {/* Other Online Users Scrollable List */}
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+        {!isConnected ? (
+          <div className="text-xs text-amber-200/70 py-6 text-center">
+            Đang kết nối tới máy chủ để tải danh sách online...
+          </div>
+        ) : otherUsers.length === 0 ? (
+          <div className="h-full min-h-[110px] rounded-xl bg-[#170801]/80 border border-dashed border-[#5c3110] px-3.5 py-4 text-xs text-amber-200/75 flex flex-col items-center justify-center text-center leading-relaxed">
+            <p className="font-bold text-amber-200 mb-1">
+              Chưa có người chơi khác trực tuyến
+            </p>
+            <p className="text-[11px] text-[#b88635]">
+              Gửi link web cho bạn bè (hoặc mở 1 cửa sổ Ẩn danh Ctrl+Shift+N để giả lập người chơi thứ 2) — họ sẽ hiện ngay tại đây!
+            </p>
+          </div>
+        ) : (
+          otherUsers.map((u) => {
             const st = renderStatusLabel(u.status);
             const inSameRoom = Boolean(currentRoomId && u.roomId === currentRoomId);
             const invited = Boolean(recentlyInvited[u.token]);
@@ -111,7 +159,7 @@ export const OnlineUsersPanel: React.FC<OnlineUsersPanelProps> = ({
             return (
               <div
                 key={u.token}
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#240e02] border border-[#4f2808] hover:border-[#7c4514] transition"
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#170801] border border-[#4f2808] hover:border-[#8c5219] transition"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -128,7 +176,7 @@ export const OnlineUsersPanel: React.FC<OnlineUsersPanelProps> = ({
                 </div>
 
                 {inSameRoom ? (
-                  <span className="text-[11px] font-bold text-lime-300 px-2 py-1">
+                  <span className="text-[11px] font-bold text-lime-300 px-2 py-1 shrink-0">
                     Đã vào
                   </span>
                 ) : u.status === "playing" ? (
@@ -166,9 +214,9 @@ export const OnlineUsersPanel: React.FC<OnlineUsersPanelProps> = ({
                 )}
               </div>
             );
-          })}
-        </div>
-      )}
+          })
+        )}
+      </div>
     </div>
   );
 };

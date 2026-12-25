@@ -57,12 +57,12 @@ const BACKEND_URL =
   (import.meta.env.VITE_BACKEND_URL as string | undefined)?.replace(/\/$/, "") ||
   "http://localhost:4000";
 
-function getOrCreateTabToken(): string {
+function getOrCreatePlayerToken(): string {
   const key = "pikachu_player_token";
-  let token = sessionStorage.getItem(key);
+  let token = localStorage.getItem(key);
   if (!token) {
     token = `p_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
-    sessionStorage.setItem(key, token);
+    localStorage.setItem(key, token);
   }
   return token;
 }
@@ -120,7 +120,7 @@ const ClassicVerticalTimeBar: React.FC<{
 };
 
 export const App: React.FC = () => {
-  const [playerToken] = useState<string>(() => getOrCreateTabToken());
+  const [playerToken] = useState<string>(() => getOrCreatePlayerToken());
   const [playerName, setPlayerName] = useState<string>(
     () =>
       localStorage.getItem("pikachu_trainer_name") ||
@@ -1244,260 +1244,280 @@ export const App: React.FC = () => {
         </div>
       ) : room && room.status === "waiting" ? (
         /* ========================================================================
-            2. PRIVATE ROOM WAITING LOBBY (CLASSIC VINTAGE THEME)
+            2. PRIVATE ROOM WAITING LOBBY (2-COLUMN ZERO-SCROLL VINTAGE LAYOUT)
         ======================================================================== */
-        <div className="max-w-2xl mx-auto w-full px-4 py-6">
-          <div className="bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#5c3110] pb-5">
-              <div className="flex items-center gap-4">
-                <ClassicLogo className="w-32" />
-                <div>
-                  <span className="text-xs uppercase tracking-wider font-bold text-[#c7953b]">
-                    Mã Phòng Đấu Bạn Bè
-                  </span>
-                  <div className="font-arcade text-3xl sm:text-4xl font-bold tracking-widest text-[#ffd000]">
-                    {room.roomId}
+        <div className="max-w-6xl mx-auto w-full px-3 sm:px-5 py-3 lg:h-screen lg:max-h-screen lg:overflow-hidden flex items-center">
+          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:max-h-[calc(100vh-28px)]">
+            {/* LEFT 7 COLS: Room Config & Player Slots */}
+            <div className="lg:col-span-7 bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5c3110] pb-3.5">
+                <div className="flex items-center gap-3">
+                  <ClassicLogo className="w-28" />
+                  <div>
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#c7953b] block">
+                      Mã Phòng Đấu Bạn Bè
+                    </span>
+                    <div className="font-arcade text-2xl sm:text-3xl font-bold tracking-widest text-[#ffd000]">
+                      {room.roomId}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => copyRoomCode(room.roomId)}
-                  className="px-3 py-1.5 rounded-lg bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-xs font-bold text-amber-100 flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedType === "code" ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-lime-400" /> Đã chép mã
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" /> Chép mã
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => copyInviteLink(room.roomId)}
-                  className="px-3 py-1.5 rounded-lg bg-[#ffd000]/20 hover:bg-[#ffd000]/30 border border-[#ffd000]/50 text-[#ffd000] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedType === "link" ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-lime-400" /> Đã chép link
-                    </>
-                  ) : (
-                    <>
-                      <Link2 className="w-3.5 h-3.5" /> Link mời
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLeaveOnlineRoom}
-                  className="p-2 rounded-lg bg-[#472006] hover:bg-red-900/60 border border-[#8c5219] text-amber-200 cursor-pointer"
-                  title="Rời phòng"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Mode Switcher */}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                disabled={room.hostToken !== playerToken}
-                onClick={() =>
-                  socketRef.current?.emit("set_room_mode", {
-                    token: playerToken,
-                    mode: "shared",
-                  })
-                }
-                className={`p-3.5 rounded-xl border-2 text-left transition ${
-                  room.mode === "shared"
-                    ? "border-[#ffd000] bg-[#ffd000]/15 text-white"
-                    : "border-[#5c3110] bg-[#1a0901]/70 text-[#b88635]"
-                } ${
-                  room.hostToken === playerToken
-                    ? "cursor-pointer"
-                    : "opacity-85 cursor-default"
-                }`}
-              >
-                <div className="font-extrabold text-sm text-[#ffd000]">
-                  Chung 1 Bảng (Tranh giành)
-                </div>
-                <div className="text-xs text-amber-200/75 mt-0.5">
-                  2 người ăn trực tiếp trên cùng 1 bảng Pikachu cổ điển
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={room.hostToken !== playerToken}
-                onClick={() =>
-                  socketRef.current?.emit("set_room_mode", {
-                    token: playerToken,
-                    mode: "dual",
-                  })
-                }
-                className={`p-3.5 rounded-xl border-2 text-left transition ${
-                  room.mode === "dual"
-                    ? "border-[#ffd000] bg-[#ffd000]/15 text-white"
-                    : "border-[#5c3110] bg-[#1a0901]/70 text-[#b88635]"
-                } ${
-                  room.hostToken === playerToken
-                    ? "cursor-pointer"
-                    : "opacity-85 cursor-default"
-                }`}
-              >
-                <div className="font-extrabold text-sm text-[#ffd000]">
-                  2 Bảng Giống Nhau (Đua tốc độ)
-                </div>
-                <div className="text-xs text-amber-200/75 mt-0.5">
-                  Mỗi người 1 bảng giống hệt nhau, ai xóa sạch trước thắng
-                </div>
-              </button>
-            </div>
-
-            {/* 9-Level Selector in Private Waiting Room */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] block">
-                Chọn Màn & Quy Luật Dồn Ô{" "}
-                {room.hostToken !== playerToken && "(Do chủ phòng chọn)"}
-              </label>
-              <LevelSelector
-                value={room.levelOption}
-                activePreviewLevel={room.level}
-                disabled={room.hostToken !== playerToken}
-                onChange={(lvOpt) =>
-                  socketRef.current?.emit("set_room_level", {
-                    token: playerToken,
-                    levelOption: lvOpt,
-                  })
-                }
-                compact
-              />
-            </div>
-
-            {/* 2 Player Slots */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[1, 2].map((seatNum) => {
-                const p = room.players.find((pl) => pl.seat === seatNum);
-                const isHost = p && p.token === room.hostToken;
-                const isMeSlot = p && p.token === playerToken;
-
-                return (
-                  <div
-                    key={seatNum}
-                    className={`p-4 rounded-2xl border-2 flex items-center justify-between ${
-                      p
-                        ? isMeSlot
-                          ? "bg-[#ffd000]/10 border-[#ffd000]/60"
-                          : "bg-[#1a0901]/85 border-[#8c5219]"
-                        : "bg-[#1a0901]/40 border-dashed border-[#5c3110]"
-                    }`}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyRoomCode(room.roomId)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-xs font-bold text-amber-100 flex items-center gap-1.5 cursor-pointer"
                   >
-                    {p ? (
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5">
-                          {isHost && (
-                            <Crown className="w-4 h-4 text-[#ffd000]" />
-                          )}
-                          <span className="font-extrabold text-amber-100">
-                            {p.name} {isMeSlot && "(Bạn)"}
+                    {copiedType === "code" ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-lime-400" /> Đã chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" /> Chép mã
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyInviteLink(room.roomId)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#ffd000]/20 hover:bg-[#ffd000]/30 border border-[#ffd000]/50 text-[#ffd000] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedType === "link" ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-lime-400" /> Đã chép
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3.5 h-3.5" /> Link mời
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLeaveOnlineRoom}
+                    className="p-2 rounded-lg bg-[#472006] hover:bg-red-900/60 border border-[#8c5219] text-amber-200 cursor-pointer"
+                    title="Rời phòng"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Mode Switcher */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={room.hostToken !== playerToken}
+                  onClick={() =>
+                    socketRef.current?.emit("set_room_mode", {
+                      token: playerToken,
+                      mode: "shared",
+                    })
+                  }
+                  className={`p-3 rounded-xl border-2 text-left transition ${
+                    room.mode === "shared"
+                      ? "border-[#ffd000] bg-[#ffd000]/15 text-white"
+                      : "border-[#5c3110] bg-[#1a0901]/70 text-[#b88635]"
+                  } ${
+                    room.hostToken === playerToken
+                      ? "cursor-pointer"
+                      : "opacity-85 cursor-default"
+                  }`}
+                >
+                  <div className="font-extrabold text-xs sm:text-sm text-[#ffd000]">
+                    Chung 1 Bảng (Tranh giành)
+                  </div>
+                  <div className="text-[11px] text-amber-200/75 mt-0.5">
+                    Ăn trực tiếp trên cùng 1 bảng Pikachu
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={room.hostToken !== playerToken}
+                  onClick={() =>
+                    socketRef.current?.emit("set_room_mode", {
+                      token: playerToken,
+                      mode: "dual",
+                    })
+                  }
+                  className={`p-3 rounded-xl border-2 text-left transition ${
+                    room.mode === "dual"
+                      ? "border-[#ffd000] bg-[#ffd000]/15 text-white"
+                      : "border-[#5c3110] bg-[#1a0901]/70 text-[#b88635]"
+                  } ${
+                    room.hostToken === playerToken
+                      ? "cursor-pointer"
+                      : "opacity-85 cursor-default"
+                  }`}
+                >
+                  <div className="font-extrabold text-xs sm:text-sm text-[#ffd000]">
+                    2 Bảng Giống Nhau (Đua tốc độ)
+                  </div>
+                  <div className="text-[11px] text-amber-200/75 mt-0.5">
+                    Đua tốc độ độc lập + radar tiến độ
+                  </div>
+                </button>
+              </div>
+
+              {/* 9-Level Selector in Private Waiting Room */}
+              <div className="space-y-1">
+                <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#c7953b] block">
+                  Chọn Màn & Quy Luật Dồn Ô{" "}
+                  {room.hostToken !== playerToken && "(Do chủ phòng chọn)"}
+                </label>
+                <LevelSelector
+                  value={room.levelOption}
+                  activePreviewLevel={room.level}
+                  disabled={room.hostToken !== playerToken}
+                  onChange={(lvOpt) =>
+                    socketRef.current?.emit("set_room_level", {
+                      token: playerToken,
+                      levelOption: lvOpt,
+                    })
+                  }
+                  compact
+                />
+              </div>
+
+              {/* 2 Player Slots */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[1, 2].map((seatNum) => {
+                  const p = room.players.find((pl) => pl.seat === seatNum);
+                  const isHost = p && p.token === room.hostToken;
+                  const isMeSlot = p && p.token === playerToken;
+
+                  return (
+                    <div
+                      key={seatNum}
+                      className={`p-3.5 rounded-2xl border-2 flex items-center justify-between ${
+                        p
+                          ? isMeSlot
+                            ? "bg-[#ffd000]/10 border-[#ffd000]/60"
+                            : "bg-[#1a0901]/85 border-[#8c5219]"
+                          : "bg-[#1a0901]/40 border-dashed border-[#5c3110]"
+                      }`}
+                    >
+                      {p ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            {isHost && (
+                              <Crown className="w-4 h-4 text-[#ffd000]" />
+                            )}
+                            <span className="font-extrabold text-sm text-amber-100">
+                              {p.name} {isMeSlot && "(Bạn)"}
+                            </span>
+                          </div>
+                          <span
+                            className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                              p.ready
+                                ? "bg-lime-500/20 text-lime-300 border border-lime-500/40"
+                                : "bg-[#3b1a04] text-[#b88635]"
+                            }`}
+                          >
+                            {p.ready ? "Đã sẵn sàng" : "Chưa sẵn sàng"}
                           </span>
                         </div>
-                        <span
-                          className={`inline-block text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                            p.ready
-                              ? "bg-lime-500/20 text-lime-300 border border-lime-500/40"
-                              : "bg-[#3b1a04] text-[#b88635]"
-                          }`}
-                        >
-                          {p.ready ? "Đã sẵn sàng" : "Chưa sẵn sàng"}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="text-[#b88635] text-sm py-2 flex items-center gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Đang chờ bạn bè nhập mã...
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                      ) : (
+                        <div className="text-[#b88635] text-xs py-1.5 flex items-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Chờ người chơi thứ 2...
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {room.hostToken === playerToken ? (
+                <button
+                  type="button"
+                  disabled={room.players.length < 2}
+                  onClick={() =>
+                    socketRef.current?.emit("start_game", {
+                      token: playerToken,
+                    })
+                  }
+                  className="w-full py-2.5 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-40 text-[#2b1102] font-black text-sm sm:text-base shadow-lg cursor-pointer transition"
+                >
+                  {room.players.length < 2
+                    ? "Mời người chơi bên phải hoặc gửi mã phòng..."
+                    : "BẮT ĐẦU BÀN ĐẤU!"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    socketRef.current?.emit("toggle_ready", {
+                      token: playerToken,
+                    })
+                  }
+                  className={`w-full py-2.5 rounded-xl font-black text-sm sm:text-base cursor-pointer transition ${
+                    me?.ready
+                      ? "bg-[#472006] text-amber-200 border border-[#8c5219]"
+                      : "bg-lime-400 hover:bg-lime-300 text-[#1a0901] shadow-lg"
+                  }`}
+                >
+                  {me?.ready ? "Hủy Sẵn Sàng" : "SẴN SÀNG!"}
+                </button>
+              )}
             </div>
 
-            {/* Online Users List right inside Private Waiting Room when waiting for 2nd player */}
-            {room.players.length < 2 && (
+            {/* RIGHT 5 COLS: Full-height Online Users Panel to invite directly */}
+            <div className="lg:col-span-5 min-h-[300px] lg:min-h-0">
               <OnlineUsersPanel
                 users={onlineUsers}
                 myToken={playerToken}
+                myName={playerName}
                 currentRoomId={room.roomId}
                 roomFull={room.players.length >= 2}
                 isConnected={isConnected}
                 onInvite={handleInvitePlayer}
-                compact
+                fullHeight
               />
-            )}
-
-            {room.hostToken === playerToken ? (
-              <button
-                type="button"
-                disabled={room.players.length < 2}
-                onClick={() =>
-                  socketRef.current?.emit("start_game", {
-                    token: playerToken,
-                  })
-                }
-                className="w-full py-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-40 text-[#2b1102] font-black text-base shadow-lg cursor-pointer transition"
-              >
-                {room.players.length < 2
-                  ? "Gửi mã phòng cho bạn bè để bắt đầu..."
-                  : "BẮT ĐẦU BÀN ĐẤU!"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() =>
-                  socketRef.current?.emit("toggle_ready", {
-                    token: playerToken,
-                  })
-                }
-                className={`w-full py-3 rounded-xl font-black text-base cursor-pointer transition ${
-                  me?.ready
-                    ? "bg-[#472006] text-amber-200 border border-[#8c5219]"
-                    : "bg-lime-400 hover:bg-lime-300 text-[#1a0901] shadow-lg"
-                }`}
-              >
-                {me?.ready ? "Hủy Sẵn Sàng" : "SẴN SÀNG!"}
-              </button>
-            )}
+            </div>
           </div>
         </div>
       ) : (
         /* ========================================================================
-            3. HOME LOBBY (CLASSIC PIKACHU 2003 THEME + 1v1 ONLINE & CLASSIC SOLO)
+            3. HOME LOBBY (3-COLUMN ZERO-SCROLL 100VH DASHBOARD)
         ======================================================================== */
-        <div className="max-w-4xl mx-auto w-full px-4 py-6 space-y-5">
-          {/* Header Row with Classic Logo + Server Pill */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <ClassicLogo className="w-40 sm:w-48" />
-              <div className="hidden sm:block">
-                <div className="text-[#ffd000] font-black text-lg sm:text-xl tracking-wide">
-                  PHIÊN BẢN CỔ ĐIỂN 2003 & ĐẤU 1v1 ONLINE
+        <div className="max-w-[1560px] mx-auto w-full px-3 sm:px-5 py-2.5 lg:py-3.5 lg:h-screen lg:max-h-screen lg:overflow-hidden flex flex-col justify-between gap-3">
+          {/* COMPACT TOP HEADER BAR */}
+          <header className="bg-[#220d02]/90 border border-[#6e3b12] rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-lg">
+            <div className="flex items-center gap-3">
+              <ClassicLogo className="w-28 sm:w-32 shrink-0" />
+              <div className="hidden md:block">
+                <div className="text-[#ffd000] font-black text-sm sm:text-base tracking-wide leading-tight">
+                  PIKACHU CỔ ĐIỂN 2003 & ĐẤU SOLO 1v1 ONLINE
                 </div>
-                <div className="text-xs text-[#c7953b] font-semibold">
-                  Giữ nguyên chất Pikachu huyền thoại • Đấu thời gian thực cùng bạn bè
+                <div className="text-[11px] text-[#c7953b] font-semibold">
+                  Đủ 9 màn quy luật dồn ô kinh điển • Tranh giành trực tiếp & Đua tốc độ
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 ml-auto">
+              {/* Inline Player Name Input */}
+              <div className="flex items-center gap-1.5 bg-[#140700] border border-[#7c4514] focus-within:border-[#ffd000] rounded-xl px-2.5 py-1">
+                <span className="text-[11px] font-bold text-[#c7953b] whitespace-nowrap">
+                  Tên:
+                </span>
+                <input
+                  type="text"
+                  maxLength={18}
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  placeholder="Nhập tên..."
+                  className="w-28 sm:w-36 bg-transparent focus:outline-none text-xs sm:text-sm font-extrabold text-amber-100"
+                />
+              </div>
+
+              {/* Server Connection Badge */}
               <div
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border ${
                   isConnected
                     ? "bg-lime-500/15 border-lime-500/40 text-lime-300"
                     : "bg-amber-500/15 border-amber-500/40 text-amber-300"
@@ -1506,22 +1526,23 @@ export const App: React.FC = () => {
                 {isConnected ? (
                   <>
                     <Wifi className="w-3.5 h-3.5" />
-                    <span>Server Online</span>
+                    <span className="hidden sm:inline">Server Online</span>
                   </>
                 ) : (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span>
-                      {isWakingServer ? "Đang đánh thức Server..." : "Đang kết nối..."}
+                      {isWakingServer ? "Đánh thức Server..." : "Đang kết nối..."}
                     </span>
                   </>
                 )}
               </div>
 
+              {/* Sound Toggle */}
               <button
                 type="button"
                 onClick={toggleMute}
-                className="p-2 rounded-full bg-[#3b1a04] border border-[#8c5219] text-[#ffd000] hover:bg-[#4f2407] cursor-pointer"
+                className="p-2 rounded-xl bg-[#3b1a04] border border-[#8c5219] text-[#ffd000] hover:bg-[#4f2407] cursor-pointer"
                 title={muted ? "Bật âm thanh" : "Tắt âm thanh"}
               >
                 {muted ? (
@@ -1531,237 +1552,220 @@ export const App: React.FC = () => {
                 )}
               </button>
             </div>
-          </div>
+          </header>
 
-          {/* Instant Classic Single-Player Banner */}
-          <div className="bg-gradient-to-r from-[#4a2104] via-[#381703] to-[#4a2104] border-2 border-[#d49b35] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl">
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="text-center sm:text-left">
-                <div className="text-base sm:text-lg font-black text-[#ffd000]">
-                  CHƠI PIKACHU CỔ ĐIỂN ĐỦ 9 MÀN (1 NGƯỜI - OFFLINE)
+          {/* BALANCED 3-COLUMN DASHBOARD (FITS 100% ON 1 SCREEN WITHOUT SCROLLING) */}
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+            {/* ==================== COLUMN 1: OFFLINE CLASSIC + ROOM/MATCH ACTIONS ==================== */}
+            <div className="lg:col-span-4 flex flex-col gap-3.5 min-h-0">
+              {/* Card 1A: Offline Single-player Classic 9 Levels */}
+              <div className="bg-gradient-to-br from-[#4a2104] via-[#381703] to-[#2b1102] border-2 border-[#d49b35] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 shadow-xl">
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300/90">
+                    Chơi 1 Người • Không cần mạng
+                  </div>
+                  <h3 className="text-base sm:text-lg font-black text-[#ffd000]">
+                    Pikachu Cổ Điển (9 Màn)
+                  </h3>
                 </div>
-                <p className="text-xs sm:text-sm text-amber-200/85">
-                  Chọn màn bất kỳ (Màn 1 → Màn 9) để luyện tập quy luật dồn ô hoặc leo tháp tuần tự không cần chờ mạng!
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => startOfflineClassic(offlineStartLevel, 0)}
-                className="px-6 py-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black text-sm sm:text-base shadow-[0_4px_0_#9e621e] active:translate-y-0.5 transition flex items-center gap-2 shrink-0 cursor-pointer"
-              >
-                <Play className="w-5 h-5 fill-[#2b1102]" />
-                CHƠI NGAY MÀN {offlineStartLevel}
-              </button>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#6e3a0c]/60">
-              <span className="text-xs font-bold text-[#c7953b] mr-1">
-                Màn bắt đầu:
-              </span>
-              {LEVEL_CONFIGS.map((lv) => (
-                <button
-                  key={lv.level}
-                  type="button"
-                  onClick={() => setOfflineStartLevel(lv.level)}
-                  title={`${lv.name}: ${lv.shortRule} — ${lv.description}`}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition cursor-pointer ${
-                    offlineStartLevel === lv.level
-                      ? "bg-[#ffd000] text-[#2b1102] border-[#ffd000]"
-                      : "bg-[#220d01]/80 text-amber-200 border-[#6e3a0c] hover:border-[#ffd000]/60"
-                  }`}
-                >
-                  {lv.level} {lv.symbol}
-                </button>
-              ))}
-              <span className="text-xs text-amber-200/80 ml-1">
-                —{" "}
-                <strong className="text-[#ffd000]">
-                  {getLevelInfo(offlineStartLevel).shortRule}:
-                </strong>{" "}
-                {getLevelInfo(offlineStartLevel).description}
-              </span>
-            </div>
-          </div>
-
-          {/* 1v1 Online Arena Box */}
-          <div className="bg-[#240e02]/90 border-2 border-[#7c4514] rounded-3xl p-5 sm:p-7 shadow-2xl space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#4f2808] pb-4">
-              <div>
-                <span className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] flex items-center gap-1.5">
-                  <Swords className="w-3.5 h-3.5 text-[#ffd000]" /> Chế độ Đối Kháng Trực Tuyến
-                </span>
-                <h2 className="text-xl sm:text-2xl font-black text-[#ffd000]">
-                  Đấu Solo 1v1 Online
-                </h2>
-              </div>
-
-              <div className="w-full sm:w-64">
-                <label className="block text-xs font-bold text-[#c7953b] mb-1">
-                  Tên người chơi
-                </label>
-                <input
-                  type="text"
-                  maxLength={18}
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  placeholder="Nhập tên của bạn..."
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#140700] border border-[#7c4514] focus:border-[#ffd000] focus:outline-none text-sm font-bold text-amber-100"
-                />
-              </div>
-            </div>
-
-            {/* Mode Selector */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <button
-                type="button"
-                onClick={() => setSelectedMode("shared")}
-                className={`text-left p-4 rounded-2xl border-2 transition cursor-pointer ${
-                  selectedMode === "shared"
-                    ? "border-[#ffd000] bg-[#421c04]/90 shadow-lg"
-                    : "border-[#4f2808] bg-[#160800]/75 hover:border-[#7c4514]"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-black uppercase text-[#ffd000]">
-                    Thể thức 1 • Tranh giành
-                  </span>
-                  {selectedMode === "shared" && (
-                    <Check className="w-4 h-4 text-[#ffd000] stroke-[3]" />
-                  )}
+                <div className="grid grid-cols-9 gap-1">
+                  {LEVEL_CONFIGS.map((lv) => (
+                    <button
+                      key={lv.level}
+                      type="button"
+                      onClick={() => setOfflineStartLevel(lv.level)}
+                      title={`${lv.name}: ${lv.shortRule} — ${lv.description}`}
+                      className={`py-1.5 rounded-lg text-xs font-black border transition cursor-pointer ${
+                        offlineStartLevel === lv.level
+                          ? "bg-[#ffd000] text-[#2b1102] border-[#ffd000] shadow"
+                          : "bg-[#1e0b01]/85 text-amber-200 border-[#6e3a0c] hover:border-[#ffd000]/60"
+                      }`}
+                    >
+                      {lv.level}
+                    </button>
+                  ))}
                 </div>
-                <div className="text-base font-black text-white">
-                  Chung 1 Bảng Pikachu
-                </div>
-                <p className="text-xs text-amber-200/75 mt-1">
-                  2 người nhìn chung 1 bảng. Ai nối cặp nhanh hơn sẽ ăn điểm và cặp đó biến mất ngay trên màn hình đối thủ!
-                </p>
-              </button>
 
-              <button
-                type="button"
-                onClick={() => setSelectedMode("dual")}
-                className={`text-left p-4 rounded-2xl border-2 transition cursor-pointer ${
-                  selectedMode === "dual"
-                    ? "border-[#ffd000] bg-[#421c04]/90 shadow-lg"
-                    : "border-[#4f2808] bg-[#160800]/75 hover:border-[#7c4514]"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-black uppercase text-lime-400">
-                    Thể thức 2 • Đua tốc độ
-                  </span>
-                  {selectedMode === "dual" && (
-                    <Check className="w-4 h-4 text-[#ffd000] stroke-[3]" />
-                  )}
-                </div>
-                <div className="text-base font-black text-white">
-                  2 Bảng Giống Hệt Nhau
-                </div>
-                <p className="text-xs text-amber-200/75 mt-1">
-                  Mỗi người 1 bảng ma trận giống nhau kèm radar mini. Ai xóa sạch bảng trước hoặc điểm cao hơn sẽ thắng!
-                </p>
-              </button>
-            </div>
-
-            {/* 9-Level Selector for 1v1 Online */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] block">
-                Chọn Màn & Quy Luật Dồn Ô Cho Trận Đấu 1v1
-              </label>
-              <LevelSelector
-                value={selectedLevelOption}
-                onChange={setSelectedLevelOption}
-              />
-            </div>
-
-            {/* Online Users List on Home Lobby (1-click challenge creates room & sends invite) */}
-            <OnlineUsersPanel
-              users={onlineUsers}
-              myToken={playerToken}
-              isConnected={isConnected}
-              onInvite={handleInvitePlayer}
-            />
-
-            {/* Private Room & Quick Match */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Private Room */}
-              <div className="bg-[#170801] border border-[#5c3110] rounded-2xl p-4 space-y-3.5">
-                <div className="flex items-center gap-2 font-extrabold text-[#ffd000] text-sm">
-                  <Users className="w-4 h-4" />
-                  <span>Tạo Phòng Riêng Đấu Bạn Bè</span>
+                <div className="text-[11px] text-amber-200/85 bg-[#1b0901]/65 border border-[#61330e] rounded-lg px-2.5 py-1.5 leading-snug">
+                  <strong className="text-[#ffd000]">
+                    Màn {offlineStartLevel} ({getLevelInfo(offlineStartLevel).shortRule}{" "}
+                    {getLevelInfo(offlineStartLevel).symbol}):
+                  </strong>{" "}
+                  {getLevelInfo(offlineStartLevel).description}
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleCreatePrivateRoom}
-                  disabled={!isConnected}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-40 text-[#2b1102] font-black text-sm cursor-pointer transition"
+                  onClick={() => startOfflineClassic(offlineStartLevel, 0)}
+                  className="w-full py-2.5 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black text-sm shadow-[0_3px_0_#9e621e] active:translate-y-0.5 transition flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  Tạo Phòng & Lấy Mã 6 Ký Tự
+                  <Play className="w-4 h-4 fill-[#2b1102]" />
+                  CHƠI NGAY MÀN {offlineStartLevel} (OFFLINE)
                 </button>
-
-                <form onSubmit={handleJoinPrivateRoom} className="flex gap-2">
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={joinCodeInput}
-                    onChange={(e) =>
-                      setJoinCodeInput(e.target.value.toUpperCase())
-                    }
-                    placeholder="NHẬP MÃ PHÒNG"
-                    className="flex-1 px-3 py-2 rounded-xl bg-[#260f02] border border-[#7c4514] focus:border-[#ffd000] focus:outline-none font-arcade font-bold uppercase tracking-widest text-center text-sm text-[#ffd000]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!isConnected}
-                    className="px-4 py-2 rounded-xl bg-[#472006] hover:bg-[#5c2a09] disabled:opacity-40 border border-[#8c5219] font-extrabold text-sm text-amber-100 cursor-pointer transition"
-                  >
-                    Vào
-                  </button>
-                </form>
               </div>
 
-              {/* Quick Match */}
-              <div className="bg-[#170801] border border-[#5c3110] rounded-2xl p-4 flex flex-col justify-between space-y-3.5">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 font-extrabold text-lime-400 text-sm">
+              {/* Card 1B: Quick Matchmaking & Private Room Code */}
+              <div className="flex-1 bg-[#240e02]/90 border-2 border-[#7c4514] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 shadow-xl">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 font-black text-lime-400 text-sm">
                     <Zap className="w-4 h-4" />
                     <span>Ghép Trận Ngẫu Nhiên 1v1</span>
                   </div>
-                  <p className="text-xs text-amber-200/75 leading-relaxed">
-                    Tự động ghép đối thủ đang tìm cùng thể thức{" "}
+                  <p className="text-[11px] sm:text-xs text-amber-200/75 leading-snug">
+                    Ghép ngay với người chơi đang tìm chế độ{" "}
                     <strong className="text-[#ffd000]">
                       {selectedMode === "shared"
                         ? "Chung 1 Bảng"
                         : "2 Bảng Đua Tốc Độ"}
                     </strong>
-                    . Mở 2 tab trình duyệt để tự test đấu ngay!
+                    .
                   </p>
+                  <button
+                    type="button"
+                    onClick={handleQuickMatch}
+                    disabled={!isConnected}
+                    className={`w-full py-2.5 px-4 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition ${
+                      searchingMode
+                        ? "bg-red-900/50 border border-red-400 text-red-200"
+                        : "bg-lime-500 hover:bg-lime-400 text-[#170801] disabled:opacity-40 shadow"
+                    }`}
+                  >
+                    {searchingMode ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Đang tìm đối thủ... (Bấm để hủy)
+                      </>
+                    ) : (
+                      <>
+                        <Swords className="w-4 h-4" />
+                        Tìm Đối Thủ Ngẫu Nhiên
+                      </>
+                    )}
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleQuickMatch}
-                  disabled={!isConnected}
-                  className={`w-full py-2.5 px-4 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition ${
-                    searchingMode
-                      ? "bg-red-900/50 border border-red-400 text-red-200"
-                      : "bg-lime-500 hover:bg-lime-400 text-[#170801] disabled:opacity-40"
-                  }`}
-                >
-                  {searchingMode ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Đang tìm đối thủ... (Bấm để hủy)
-                    </>
-                  ) : (
-                    <>
-                      <Swords className="w-4 h-4" />
-                      Tìm Đối Thủ Ngay
-                    </>
-                  )}
-                </button>
+                <div className="border-t border-[#4f2808] pt-2.5 space-y-2.5">
+                  <div className="flex items-center gap-2 font-black text-[#ffd000] text-sm">
+                    <Users className="w-4 h-4" />
+                    <span>Phòng Riêng Đấu Bạn Bè</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCreatePrivateRoom}
+                    disabled={!isConnected}
+                    className="w-full py-2 px-4 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-40 text-[#2b1102] font-black text-xs sm:text-sm cursor-pointer transition"
+                  >
+                    Tạo Phòng Mới & Lấy Mã 6 Ký Tự
+                  </button>
+
+                  <form onSubmit={handleJoinPrivateRoom} className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={joinCodeInput}
+                      onChange={(e) =>
+                        setJoinCodeInput(e.target.value.toUpperCase())
+                      }
+                      placeholder="NHẬP MÃ PHÒNG"
+                      className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#160800] border border-[#7c4514] focus:border-[#ffd000] focus:outline-none font-arcade font-bold uppercase tracking-widest text-center text-xs sm:text-sm text-[#ffd000]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!isConnected}
+                      className="px-4 py-1.5 rounded-xl bg-[#472006] hover:bg-[#5c2a09] disabled:opacity-40 border border-[#8c5219] font-extrabold text-xs sm:text-sm text-amber-100 cursor-pointer transition"
+                    >
+                      Vào
+                    </button>
+                  </form>
+                </div>
               </div>
+            </div>
+
+            {/* ==================== COLUMN 2: 1v1 MODE + 9-LEVEL RULE CONFIG ==================== */}
+            <div className="lg:col-span-4 bg-[#240e02]/90 border-2 border-[#7c4514] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 shadow-xl min-h-0">
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#c7953b]">
+                  <Swords className="w-3.5 h-3.5 text-[#ffd000]" />
+                  <span>1. Chọn Thể Thức Đối Kháng 1v1</span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMode("shared")}
+                    className={`w-full text-left p-3.5 rounded-xl border-2 transition cursor-pointer ${
+                      selectedMode === "shared"
+                        ? "border-[#ffd000] bg-[#421c04]/90 shadow-md"
+                        : "border-[#4f2808] bg-[#160800]/75 hover:border-[#7c4514]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className="text-[11px] font-black uppercase text-[#ffd000]">
+                        Tranh giành trực tiếp
+                      </span>
+                      {selectedMode === "shared" && (
+                        <Check className="w-4 h-4 text-[#ffd000] stroke-[3]" />
+                      )}
+                    </div>
+                    <div className="text-sm sm:text-base font-black text-white">
+                      Chung 1 Bảng Pikachu
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-amber-200/75 mt-0.5 leading-snug">
+                      2 người nhìn cùng 1 bảng. Ai nối nhanh hơn sẽ ăn điểm và ô vừa ăn biến mất ngay trên màn hình đối thủ!
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMode("dual")}
+                    className={`w-full text-left p-3.5 rounded-xl border-2 transition cursor-pointer ${
+                      selectedMode === "dual"
+                        ? "border-[#ffd000] bg-[#421c04]/90 shadow-md"
+                        : "border-[#4f2808] bg-[#160800]/75 hover:border-[#7c4514]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className="text-[11px] font-black uppercase text-lime-400">
+                        Đua tốc độ công bằng
+                      </span>
+                      {selectedMode === "dual" && (
+                        <Check className="w-4 h-4 text-[#ffd000] stroke-[3]" />
+                      )}
+                    </div>
+                    <div className="text-sm sm:text-base font-black text-white">
+                      2 Bảng Giống Hệt Nhau
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-amber-200/75 mt-0.5 leading-snug">
+                      Mỗi người 1 bảng giống nhau kèm radar mini trực tiếp. Ai xóa sạch bảng trước hoặc cao điểm hơn sẽ thắng!
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-t border-[#4f2808] pt-2.5 space-y-2">
+                <label className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] block">
+                  2. Chọn Màn & Quy Luật Dồn Ô (1v1)
+                </label>
+                <LevelSelector
+                  value={selectedLevelOption}
+                  onChange={setSelectedLevelOption}
+                  compact
+                />
+              </div>
+            </div>
+
+            {/* ==================== COLUMN 3: REAL-TIME ONLINE PLAYERS & 1-CLICK INVITE ==================== */}
+            <div className="lg:col-span-4 min-h-[280px] lg:min-h-0 flex flex-col">
+              <OnlineUsersPanel
+                users={onlineUsers}
+                myToken={playerToken}
+                myName={playerName}
+                isConnected={isConnected}
+                onInvite={handleInvitePlayer}
+                fullHeight
+              />
             </div>
           </div>
         </div>

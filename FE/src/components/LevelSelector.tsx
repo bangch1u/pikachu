@@ -29,20 +29,21 @@ export const LevelSelector: React.FC<LevelSelectorProps> = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="grid grid-cols-5 gap-1.5">
         {allowRandom && (
           <button
             type="button"
             disabled={disabled}
             onClick={() => onChange(0)}
-            className={`px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center gap-1 transition ${
+            title="Xoay tua ngẫu nhiên 9 màn chơi"
+            className={`col-span-5 sm:col-span-2 px-2 py-1.5 rounded-lg border text-xs font-extrabold flex items-center justify-center gap-1 transition ${
               value === 0
                 ? "border-[#ffd000] bg-[#ffd000] text-[#2b1102] shadow"
                 : "border-[#5c3110] bg-[#160800]/80 text-[#d4a048] hover:border-[#9e621e]"
             } ${disabled ? "opacity-60 cursor-default" : "cursor-pointer"}`}
           >
-            <Shuffle className="w-3.5 h-3.5" />
-            <span>Ngẫu nhiên (1–9)</span>
+            <Shuffle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Ngẫu nhiên</span>
           </button>
         )}
 
@@ -55,14 +56,16 @@ export const LevelSelector: React.FC<LevelSelectorProps> = ({
               disabled={disabled}
               onClick={() => onChange(lv.level)}
               title={`${lv.name}: ${lv.shortRule} — ${lv.description}`}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-extrabold transition ${
+              className={`px-1.5 py-1.5 rounded-lg border text-xs font-extrabold text-center transition ${
                 selected
                   ? "border-[#ffd000] bg-[#ffd000] text-[#2b1102] shadow"
                   : "border-[#5c3110] bg-[#160800]/80 text-amber-100/90 hover:border-[#9e621e]"
               } ${disabled ? "opacity-60 cursor-default" : "cursor-pointer"}`}
             >
-              <span>Màn {lv.level}</span>
-              <span className="ml-1 opacity-85 font-mono">{lv.symbol}</span>
+              <span>{lv.level}</span>
+              <span className="ml-0.5 opacity-85 font-mono text-[11px]">
+                {lv.symbol}
+              </span>
             </button>
           );
         })}
@@ -72,29 +75,29 @@ export const LevelSelector: React.FC<LevelSelectorProps> = ({
       <div
         className={`rounded-xl bg-[#160800]/85 border border-[#4f2808] px-3 ${
           compact ? "py-1.5" : "py-2"
-        } text-xs flex flex-wrap items-center justify-between gap-2`}
+        } text-[11px] sm:text-xs leading-snug`}
       >
         {value === 0 ? (
           <div className="text-amber-200/90">
-            <strong className="text-[#ffd000]">Chế độ Xoay tua Ngẫu nhiên 9 Màn:</strong>{" "}
-            Mỗi ván hệ thống tự bốc ngẫu nhiên 1 trong 9 quy luật dồn ô cổ điển để trận đấu luôn kịch tính!
+            <strong className="text-[#ffd000]">Xoay tua 9 Màn:</strong>{" "}
+            Tự bốc ngẫu nhiên 1 trong 9 quy luật dồn ô mỗi ván.
             {previewInfo && (
               <span className="ml-1 text-lime-300 font-bold">
-                (Ván này: {previewInfo.name} — {previewInfo.shortRule} {previewInfo.symbol})
+                ({previewInfo.name}: {previewInfo.shortRule} {previewInfo.symbol})
               </span>
             )}
           </div>
         ) : (
           previewInfo && (
-            <>
+            <div className="flex items-start justify-between gap-2">
               <div className="text-amber-100">
                 <strong className="text-[#ffd000]">
-                  {previewInfo.name} ({previewInfo.shortRule} {previewInfo.symbol}):
+                  {previewInfo.name} • {previewInfo.shortRule} ({previewInfo.symbol}):
                 </strong>{" "}
                 <span className="text-amber-200/85">{previewInfo.description}</span>
               </div>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 ${
                   previewInfo.difficulty === "Dễ"
                     ? "bg-lime-500/15 border-lime-500/40 text-lime-300"
                     : previewInfo.difficulty === "Trung bình"
@@ -106,7 +109,7 @@ export const LevelSelector: React.FC<LevelSelectorProps> = ({
               >
                 {previewInfo.difficulty}
               </span>
-            </>
+            </div>
           )
         )}
       </div>

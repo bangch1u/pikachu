@@ -47,7 +47,12 @@ export class RoomManager {
   private socketToToken = new Map<string, string>();
   private onlineUsers = new Map<
     string,
-    { token: string; socketId: string; name: string }
+    {
+      token: string;
+      socketIds: Set<string>;
+      primarySocketId: string;
+      name: string;
+    }
   >();
   private inviteCooldowns = new Map<string, number>();
   private queues: Record<GameMode, QueueEntry[]> = {
@@ -68,13 +73,61 @@ export class RoomManager {
     };
   }
 
+  private upsertOnlineUser(
+    token: string,
+    socketId: string,
+    rawName?: string
+  ): string {
+    const existing = this.onlineUsers.get(token);
+    const cleanName =
+      rawName && rawName.trim()
+        ? this.sanitizeName(rawName)
+        : existing?.name ?? this.sanitizeName(rawName);
+    const socketIds = existing?.socketIds ?? new Set<string>();
+    for (const id of Array.from(socketIds)) {
+      const s = this.io.sockets.sockets.get(id);
+      if (!s || !s.connected) {
+        socketIds.delete(id);
+      }
+    }
+    socketIds.add(socketId);
+    this.onlineUsers.set(token, {
+      token,
+      socketIds,
+      primarySocketId: socketId,
+      name: cleanName,
+    });
+    return cleanName;
+  }
+
+  private getLiveSocketsForToken(token: string): Socket[] {
+    const entry = this.onlineUsers.get(token);
+    if (!entry) return [];
+    const live: Socket[] = [];
+    for (const id of Array.from(entry.socketIds)) {
+      const s = this.io.sockets.sockets.get(id);
+      if (s && s.connected) {
+        live.push(s);
+      } else {
+        entry.socketIds.delete(id);
+      }
+    }
+    if (live.length === 0) {
+      this.onlineUsers.delete(token);
+      return [];
+    }
+    if (!entry.socketIds.has(entry.primarySocketId)) {
+      entry.primarySocketId = live[live.length - 1].id;
+    }
+    return live;
+  }
+
   private getOnlineUsersSnapshot(): PublicOnlineUser[] {
     const list: PublicOnlineUser[] = [];
 
-    for (const [token, user] of this.onlineUsers.entries()) {
-      const sock = this.io.sockets.sockets.get(user.socketId);
-      if (!sock) {
-        this.onlineUsers.delete(token);
+    for (const [token, user] of Array.from(this.onlineUsers.entries())) {
+      const liveSockets = this.getLiveSocketsForToken(token);
+      if (liveSockets.length === 0) {
         continue;
       }
 
@@ -261,17 +314,7 @@ export class RoomManager {
   public registerSession(socket: Socket, token: string, name?: string) {
     if (!token) return;
     this.socketToToken.set(socket.id, token);
-
-    const prevUser = this.onlineUsers.get(token);
-    const cleanName =
-      name && name.trim()
-        ? this.sanitizeName(name)
-        : prevUser?.name ?? this.sanitizeName(name);
-    this.onlineUsers.set(token, {
-      token,
-      socketId: socket.id,
-      name: cleanName,
-    });
+    const cleanName = this.upsertOnlineUser(token, socket.id, name);
 
     const existingRoomId = this.playerToRoom.get(token);
     if (!existingRoomId) {
@@ -314,13 +357,7 @@ export class RoomManager {
 
   public updatePlayerName(socket: Socket, token: string, rawName: string) {
     if (!token) return;
-    const cleanName = this.sanitizeName(rawName);
-    const existing = this.onlineUsers.get(token);
-    this.onlineUsers.set(token, {
-      token,
-      socketId: existing?.socketId ?? socket.id,
-      name: cleanName,
-    });
+    const cleanName = this.upsertOnlineUser(token, socket.id, rawName);
 
     const room = this.getRoomByToken(token);
     if (room && room.status === "waiting") {
@@ -351,10 +388,8 @@ export class RoomManager {
     if (!fromToken || !targetToken || fromToken === targetToken) return;
 
     const target = this.onlineUsers.get(targetToken);
-    const targetSock = target
-      ? this.io.sockets.sockets.get(target.socketId)
-      : undefined;
-    if (!target || !targetSock) {
+    const targetSockets = this.getLiveSocketsForToken(targetToken);
+    if (!target || targetSockets.length === 0) {
       socket.emit("action_error", {
         message: "Người chơi này hiện không còn online.",
       });
@@ -416,12 +451,7 @@ export class RoomManager {
     }
 
     this.inviteCooldowns.set(cooldownKey, Date.now());
-    const cleanFromName = this.sanitizeName(fromName);
-    this.onlineUsers.set(fromToken, {
-      token: fromToken,
-      socketId: socket.id,
-      name: cleanFromName,
-    });
+    const cleanFromName = this.upsertOnlineUser(fromToken, socket.id, fromName);
 
     const invitePayload: RoomInvitePayload = {
       inviteId: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -434,7 +464,9 @@ export class RoomManager {
       sentAt: Date.now(),
     };
 
-    targetSock.emit("room_invite", invitePayload);
+    for (const s of targetSockets) {
+      s.emit("room_invite", invitePayload);
+    }
     socket.emit("invite_sent", {
       targetName: target.name,
       roomId: room.roomId,
@@ -446,14 +478,14 @@ export class RoomManager {
     fromToken: string,
     declinerToken: string
   ) {
-    const inviter = this.onlineUsers.get(fromToken);
-    if (!inviter) return;
-    const inviterSock = this.io.sockets.sockets.get(inviter.socketId);
-    if (!inviterSock) return;
+    const inviterSockets = this.getLiveSocketsForToken(fromToken);
+    if (inviterSockets.length === 0) return;
 
     const declinerName =
       this.onlineUsers.get(declinerToken)?.name ?? "Người chơi";
-    inviterSock.emit("invite_declined", { targetName: declinerName });
+    for (const s of inviterSockets) {
+      s.emit("invite_declined", { targetName: declinerName });
+    }
   }
 
   public createPrivateRoom(
@@ -501,11 +533,7 @@ export class RoomManager {
 
     this.rooms.set(roomId, room);
     this.playerToRoom.set(token, roomId);
-    this.onlineUsers.set(token, {
-      token,
-      socketId: socket.id,
-      name: host.name,
-    });
+    this.upsertOnlineUser(token, socket.id, host.name);
     socket.join(roomId);
     this.emitRoomSnapshot(room);
     this.broadcastOnlineUsers();
@@ -554,11 +582,7 @@ export class RoomManager {
     room.players.push(guest);
     room.players.sort((a, b) => a.seat - b.seat);
     this.playerToRoom.set(token, roomId);
-    this.onlineUsers.set(token, {
-      token,
-      socketId: socket.id,
-      name: guest.name,
-    });
+    this.upsertOnlineUser(token, socket.id, guest.name);
     socket.join(roomId);
 
     this.emitRoomSnapshot(room);
@@ -670,12 +694,7 @@ export class RoomManager {
       return;
     }
 
-    const cleanName = this.sanitizeName(name);
-    this.onlineUsers.set(token, {
-      token,
-      socketId: socket.id,
-      name: cleanName,
-    });
+    const cleanName = this.upsertOnlineUser(token, socket.id, name);
     queue.push({
       token,
       socketId: socket.id,
@@ -1129,10 +1148,15 @@ export class RoomManager {
     if (!token) return;
 
     const currentUser = this.onlineUsers.get(token);
-    if (currentUser?.socketId === socket.id) {
-      this.onlineUsers.delete(token);
+    if (currentUser) {
+      currentUser.socketIds.delete(socket.id);
+      this.getLiveSocketsForToken(token);
     }
-    this.removeFromQueues(token);
+
+    // Only remove from matchmaking queue if user has no remaining open tabs
+    if (!this.onlineUsers.has(token)) {
+      this.removeFromQueues(token);
+    }
 
     const roomId = this.playerToRoom.get(token);
     if (!roomId) {
