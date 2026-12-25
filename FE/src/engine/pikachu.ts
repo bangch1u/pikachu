@@ -6,6 +6,203 @@ export interface Point {
 export const DEFAULT_ROWS = 9;
 export const DEFAULT_COLS = 16;
 export const DEFAULT_POKEMON_TYPES = 36;
+export const TOTAL_LEVELS = 9;
+
+export interface LevelInfo {
+  level: number;
+  name: string;
+  shortRule: string;
+  description: string;
+  difficulty: string;
+  symbol: string;
+}
+
+export const LEVEL_CONFIGS: LevelInfo[] = [
+  {
+    level: 1,
+    name: "Màn 1",
+    shortRule: "Đứng yên",
+    description: "Ô ăn xong biến mất, các ô còn lại giữ nguyên vị trí.",
+    difficulty: "Dễ",
+    symbol: "•",
+  },
+  {
+    level: 2,
+    name: "Màn 2",
+    shortRule: "Rơi xuống dưới",
+    description: "Các ô phía trên tụt xuống lấp chỗ trống.",
+    difficulty: "Trung bình",
+    symbol: "↓",
+  },
+  {
+    level: 3,
+    name: "Màn 3",
+    shortRule: "Trượt lên trên",
+    description: "Các ô phía dưới đẩy lên trên.",
+    difficulty: "Trung bình",
+    symbol: "↑",
+  },
+  {
+    level: 4,
+    name: "Màn 4",
+    shortRule: "Trượt sang trái",
+    description: "Các ô bên phải dồn sang trái.",
+    difficulty: "Trung bình",
+    symbol: "←",
+  },
+  {
+    level: 5,
+    name: "Màn 5",
+    shortRule: "Trượt sang phải",
+    description: "Các ô bên trái dồn sang phải.",
+    difficulty: "Trung bình",
+    symbol: "→",
+  },
+  {
+    level: 6,
+    name: "Màn 6",
+    shortRule: "Dồn vào giữa (ngang)",
+    description: "Nửa trái trượt sang phải, nửa phải trượt sang trái.",
+    difficulty: "Khá khó",
+    symbol: "→←",
+  },
+  {
+    level: 7,
+    name: "Màn 7",
+    shortRule: "Tách hai bên (ngang)",
+    description: "Nửa trái trượt sát mép trái, nửa phải sát mép phải.",
+    difficulty: "Khá khó",
+    symbol: "←→",
+  },
+  {
+    level: 8,
+    name: "Màn 8",
+    shortRule: "Dồn vào giữa (dọc)",
+    description: "Nửa trên rơi xuống, nửa dưới đẩy lên.",
+    difficulty: "Khó",
+    symbol: "↓↑",
+  },
+  {
+    level: 9,
+    name: "Màn 9",
+    shortRule: "Tách trên – dưới (dọc)",
+    description: "Nửa trên đẩy sát mép trên, nửa dưới tụt sát mép dưới.",
+    difficulty: "Khó",
+    symbol: "↑↓",
+  },
+];
+
+export function getLevelInfo(level: number): LevelInfo {
+  const idx = clampLevel(level) - 1;
+  return LEVEL_CONFIGS[idx] ?? LEVEL_CONFIGS[0];
+}
+
+export function clampLevel(level?: number): number {
+  if (!level || !Number.isFinite(level)) return 1;
+  const rounded = Math.round(level);
+  if (rounded < 1) return 1;
+  if (rounded > TOTAL_LEVELS) return ((rounded - 1) % TOTAL_LEVELS) + 1;
+  return rounded;
+}
+
+function packColDown(board: number[][], c: number, rStart: number, rEnd: number) {
+  const vals: number[] = [];
+  for (let r = rStart; r <= rEnd; r++) {
+    if (board[r][c] > 0) vals.push(board[r][c]);
+    board[r][c] = 0;
+  }
+  let writeRow = rEnd;
+  for (let i = vals.length - 1; i >= 0; i--) {
+    board[writeRow--][c] = vals[i];
+  }
+}
+
+function packColUp(board: number[][], c: number, rStart: number, rEnd: number) {
+  const vals: number[] = [];
+  for (let r = rStart; r <= rEnd; r++) {
+    if (board[r][c] > 0) vals.push(board[r][c]);
+    board[r][c] = 0;
+  }
+  let writeRow = rStart;
+  for (let i = 0; i < vals.length; i++) {
+    board[writeRow++][c] = vals[i];
+  }
+}
+
+function packRowLeft(board: number[][], r: number, cStart: number, cEnd: number) {
+  const vals: number[] = [];
+  for (let c = cStart; c <= cEnd; c++) {
+    if (board[r][c] > 0) vals.push(board[r][c]);
+    board[r][c] = 0;
+  }
+  let writeCol = cStart;
+  for (let i = 0; i < vals.length; i++) {
+    board[r][writeCol++] = vals[i];
+  }
+}
+
+function packRowRight(board: number[][], r: number, cStart: number, cEnd: number) {
+  const vals: number[] = [];
+  for (let c = cStart; c <= cEnd; c++) {
+    if (board[r][c] > 0) vals.push(board[r][c]);
+    board[r][c] = 0;
+  }
+  let writeCol = cEnd;
+  for (let i = vals.length - 1; i >= 0; i--) {
+    board[r][writeCol--] = vals[i];
+  }
+}
+
+export function applyLevelGravity(board: number[][], rawLevel: number): void {
+  const level = clampLevel(rawLevel);
+  if (level === 1) return;
+
+  const rows = board.length - 2;
+  const cols = (board[0]?.length ?? 0) - 2;
+  if (rows < 1 || cols < 1) return;
+
+  const midCol = Math.floor(cols / 2);
+  const midRow = Math.ceil(rows / 2);
+
+  switch (level) {
+    case 2:
+      for (let c = 1; c <= cols; c++) packColDown(board, c, 1, rows);
+      break;
+    case 3:
+      for (let c = 1; c <= cols; c++) packColUp(board, c, 1, rows);
+      break;
+    case 4:
+      for (let r = 1; r <= rows; r++) packRowLeft(board, r, 1, cols);
+      break;
+    case 5:
+      for (let r = 1; r <= rows; r++) packRowRight(board, r, 1, cols);
+      break;
+    case 6:
+      for (let r = 1; r <= rows; r++) {
+        packRowRight(board, r, 1, midCol);
+        packRowLeft(board, r, midCol + 1, cols);
+      }
+      break;
+    case 7:
+      for (let r = 1; r <= rows; r++) {
+        packRowLeft(board, r, 1, midCol);
+        packRowRight(board, r, midCol + 1, cols);
+      }
+      break;
+    case 8:
+      for (let c = 1; c <= cols; c++) {
+        packColDown(board, c, 1, midRow);
+        packColUp(board, c, midRow + 1, rows);
+      }
+      break;
+    case 9:
+      for (let c = 1; c <= cols; c++) {
+        packColUp(board, c, 1, midRow);
+        packColDown(board, c, midRow + 1, rows);
+      }
+      break;
+  }
+}
 
 const DR = [-1, 0, 1, 0];
 const DC = [0, 1, 0, -1];

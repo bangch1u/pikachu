@@ -21,6 +21,8 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  applyLevelGravity,
+  clampLevel,
   cloneBoard,
   countRemainingTiles,
   DEFAULT_COLS,
@@ -30,10 +32,15 @@ import {
   findAnyValidPair,
   findPath,
   generateBoard,
+  getLevelInfo,
+  LEVEL_CONFIGS,
   Point,
   shuffleBoardInPlace,
+  TOTAL_LEVELS,
 } from "./engine/pikachu";
 import { ClassicLogo } from "./components/ClassicLogo";
+import { LevelSelector } from "./components/LevelSelector";
+import { OnlineUsersPanel } from "./components/OnlineUsersPanel";
 import { PikachuBoard } from "./components/PikachuBoard";
 import { OpponentMiniBoard } from "./components/OpponentMiniBoard";
 import {
@@ -41,6 +48,8 @@ import {
   GameMode,
   LightningEffect,
   MatchSuccessPayload,
+  PublicOnlineUser,
+  RoomInvitePayload,
 } from "./types/game";
 import { sfx } from "./utils/sound";
 
@@ -118,6 +127,10 @@ export const App: React.FC = () => {
       `Player_${Math.floor(100 + Math.random() * 900)}`
   );
   const [selectedMode, setSelectedMode] = useState<GameMode>("shared");
+  /** 0 = Random (1..9) for Online 1v1, or 1..9 for specific level */
+  const [selectedLevelOption, setSelectedLevelOption] = useState<number>(0);
+  /** Starting level (1..9) for Offline Classic Single-player */
+  const [offlineStartLevel, setOfflineStartLevel] = useState<number>(1);
   const [joinCodeInput, setJoinCodeInput] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return (params.get("room") || "").toUpperCase();
@@ -129,9 +142,11 @@ export const App: React.FC = () => {
   const [isWakingServer, setIsWakingServer] = useState<boolean>(true);
   const [searchingMode, setSearchingMode] = useState<GameMode | null>(null);
 
-  // Online room state
+  // Online room & presence state
   const [room, setRoom] = useState<ClientRoomSnapshot | null>(null);
   const [opponentGraceSeconds, setOpponentGraceSeconds] = useState<number | null>(null);
+  const [onlineUsers, setOnlineUsers] = useState<PublicOnlineUser[]>([]);
+  const [incomingInvite, setIncomingInvite] = useState<RoomInvitePayload | null>(null);
 
   // Offline Classic Pikachu state
   const [offlineGame, setOfflineGame] = useState<OfflineGameState | null>(null);
@@ -160,7 +175,23 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     localStorage.setItem("pikachu_trainer_name", playerName);
-  }, [playerName]);
+    if (!isConnected || !socketRef.current) return;
+    const t = setTimeout(() => {
+      socketRef.current?.emit("update_name", {
+        token: playerToken,
+        name: playerName,
+      });
+    }, 450);
+    return () => clearTimeout(t);
+  }, [playerName, isConnected, playerToken]);
+
+  useEffect(() => {
+    if (!incomingInvite) return;
+    const timer = setTimeout(() => {
+      setIncomingInvite(null);
+    }, 20000);
+    return () => clearTimeout(timer);
+  }, [incomingInvite]);
 
   const spawnLightning = useCallback(
     (path: Point[], isMe: boolean, points: number, combo: number) => {
@@ -260,6 +291,14 @@ export const App: React.FC = () => {
             ) {
               return null;
             }
+            // Also clear selection if level gravity shifted another tile into/out of currSel
+            if (
+              payload.updatedBoard &&
+              payload.updatedBoard[currSel.r]?.[currSel.c] !==
+                prev.myBoard[currSel.r]?.[currSel.c]
+            ) {
+              return null;
+            }
             return currSel;
           });
         }
@@ -275,6 +314,7 @@ export const App: React.FC = () => {
 
         return {
           ...prev,
+          level: payload.level ?? prev.level,
           myBoard: payload.updatedBoard ?? prev.myBoard,
           opponentOccupiedMask:
             payload.opponentOccupiedMask ?? prev.opponentOccupiedMask,
@@ -361,6 +401,28 @@ export const App: React.FC = () => {
       showToast(data.message);
     });
 
+    socket.on("online_users", (data: { users: PublicOnlineUser[] }) => {
+      setOnlineUsers(data.users ?? []);
+    });
+
+    socket.on("room_invite", (invite: RoomInvitePayload) => {
+      sfx.invite();
+      setIncomingInvite(invite);
+    });
+
+    socket.on(
+      "invite_sent",
+      (data: { targetName: string; roomId: string }) => {
+        showToast(
+          `Đã gửi lời mời thách đấu phòng ${data.roomId} tới ${data.targetName}!`
+        );
+      }
+    );
+
+    socket.on("invite_declined", (data: { targetName: string }) => {
+      showToast(`${data.targetName} đã từ chối lời mời thách đấu.`);
+    });
+
     return () => {
       socket.disconnect();
     };
@@ -401,6 +463,7 @@ export const App: React.FC = () => {
         token: playerToken,
         name: playerName,
         mode: selectedMode,
+        levelOption: selectedLevelOption,
       });
     }
   };
@@ -414,6 +477,7 @@ export const App: React.FC = () => {
       token: playerToken,
       name: playerName,
       mode: selectedMode,
+      levelOption: selectedLevelOption,
     });
   };
 
@@ -433,6 +497,40 @@ export const App: React.FC = () => {
       name: playerName,
       roomId: code,
     });
+  };
+
+  const handleInvitePlayer = (targetToken: string) => {
+    if (!socketRef.current || !isConnected) {
+      showToast("Đang kết nối tới Server, vui lòng đợi...");
+      return;
+    }
+    socketRef.current.emit("invite_player", {
+      token: playerToken,
+      name: playerName,
+      targetToken,
+      mode: room ? room.mode : selectedMode,
+      levelOption: room ? room.levelOption : selectedLevelOption,
+    });
+  };
+
+  const handleAcceptInvite = () => {
+    if (!incomingInvite || !socketRef.current) return;
+    setOfflineGame(null);
+    socketRef.current.emit("join_room", {
+      token: playerToken,
+      name: playerName,
+      roomId: incomingInvite.roomId,
+    });
+    setIncomingInvite(null);
+  };
+
+  const handleDeclineInvite = () => {
+    if (!incomingInvite) return;
+    socketRef.current?.emit("decline_invite", {
+      token: playerToken,
+      fromToken: incomingInvite.fromToken,
+    });
+    setIncomingInvite(null);
   };
 
   const startOfflineClassic = (level = 1, carryScore = 0) => {
@@ -491,6 +589,9 @@ export const App: React.FC = () => {
       const nextBoard = cloneBoard(offlineGame.board);
       nextBoard[selectedCell.r][selectedCell.c] = 0;
       nextBoard[pt.r][pt.c] = 0;
+
+      // Apply Classic Pikachu level gravity / shifting rule (Levels 1..9)
+      applyLevelGravity(nextBoard, offlineGame.level);
 
       const now = Date.now();
       const nextCombo =
@@ -625,6 +726,57 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {/* Incoming Room Challenge Invite Banner */}
+      {incomingInvite &&
+        (!room || (room.status !== "playing" && room.status !== "countdown")) && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md bg-[#2b1102]/98 border-2 border-[#ffd000] rounded-2xl p-4 shadow-[0_12px_36px_rgba(0,0,0,0.85)] space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-lime-400 flex items-center gap-1.5">
+                  <Swords className="w-3.5 h-3.5" /> Lời mời thách đấu 1v1!
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                  <span className="text-[#ffd000]">{incomingInvite.fromName}</span>{" "}
+                  mời bạn vào phòng{" "}
+                  <span className="font-arcade text-[#ffd000]">
+                    {incomingInvite.roomId}
+                  </span>
+                </div>
+                <div className="text-xs text-amber-200/85 mt-1">
+                  {incomingInvite.mode === "shared"
+                    ? "Chung 1 Bảng"
+                    : "2 Bảng Đua Tốc Độ"}{" "}
+                  •{" "}
+                  <strong className="text-[#ffd000]">
+                    {incomingInvite.levelOption === 0
+                      ? `Ngẫu nhiên (Màn ${incomingInvite.level})`
+                      : `Màn ${incomingInvite.level}`}
+                  </strong>{" "}
+                  ({getLevelInfo(incomingInvite.level).shortRule}{" "}
+                  {getLevelInfo(incomingInvite.level).symbol})
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={handleAcceptInvite}
+                className="flex-1 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-[#1a0901] font-black text-xs sm:text-sm cursor-pointer transition shadow"
+              >
+                Chấp nhận vào phòng
+              </button>
+              <button
+                type="button"
+                onClick={handleDeclineInvite}
+                className="px-4 py-2 rounded-xl bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-amber-200 font-bold text-xs sm:text-sm cursor-pointer transition"
+              >
+                Từ chối
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* ========================================================================
           1. CLASSIC GAME SCREEN (OFFLINE CLASSIC OR ONLINE 1v1 PLAYING/FINISHED)
       ======================================================================== */}
@@ -648,16 +800,30 @@ export const App: React.FC = () => {
               <ClassicLogo className="w-24 sm:w-36 lg:w-36 xl:w-40 shrink-0" />
 
               <div className="flex lg:flex-col items-center justify-around flex-1 w-full gap-3 lg:gap-5 text-center select-none">
-                {/* STAT 1: BÀN (Offline) or PHÒNG / CHẾ ĐỘ (Online 1v1) */}
+                {/* STAT 1: BÀN (1..9) + QUY LUẬT DỒN Ô */}
                 <div>
                   <div className="text-sm sm:text-lg lg:text-xl font-extrabold uppercase tracking-wider text-[#b88635] drop-shadow">
-                    {offlineGame ? "BÀN" : "BÀN 1v1"}
+                    {offlineGame ? "BÀN" : "MÀN 1v1"}
                   </div>
                   <div className="font-arcade text-2xl sm:text-4xl lg:text-5xl font-bold text-[#ffd000] drop-shadow-[0_3px_4px_rgba(0,0,0,0.85)] leading-tight">
-                    {offlineGame ? offlineGame.level : room?.mode === "shared" ? "1" : "2"}
+                    {offlineGame ? clampLevel(offlineGame.level) : room?.level ?? 1}
                   </div>
+                  {(() => {
+                    const activeLv = getLevelInfo(
+                      offlineGame ? offlineGame.level : room?.level ?? 1
+                    );
+                    return (
+                      <div
+                        className="mt-0.5 px-2 py-0.5 rounded bg-[#1b0901]/80 border border-[#61330e] text-[11px] font-extrabold text-amber-200 leading-snug"
+                        title={activeLv.description}
+                      >
+                        <span className="text-[#ffd000] mr-1">{activeLv.symbol}</span>
+                        <span>{activeLv.shortRule}</span>
+                      </div>
+                    );
+                  })()}
                   {room && (
-                    <div className="text-[11px] font-bold text-[#d4a048]">
+                    <div className="text-[11px] font-bold text-[#d4a048] mt-0.5">
                       {room.mode === "shared" ? "Chung 1 bảng" : "Đua 2 bảng"}
                     </div>
                   )}
@@ -852,13 +1018,13 @@ export const App: React.FC = () => {
             {offlineGame && (
               <button
                 type="button"
-                onClick={() => startOfflineClassic(1, 0)}
+                onClick={() => startOfflineClassic(offlineGame.level, 0)}
                 className="group flex items-center gap-2 text-[#d9a441] hover:text-[#ffd000] font-bold text-sm sm:text-base transition cursor-pointer"
               >
                 <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:scale-110 transition">
                   <RotateCcw className="w-4 h-4" />
                 </span>
-                <span>Chơi lại</span>
+                <span>Chơi lại màn {offlineGame.level}</span>
               </button>
             )}
 
@@ -883,13 +1049,24 @@ export const App: React.FC = () => {
 
           {/* 3-2-1 Countdown Overlay (Online 1v1) */}
           {room && room.status === "countdown" && (
-            <div className="fixed inset-0 z-50 bg-[#1a0901]/80 backdrop-blur-sm flex flex-col items-center justify-center">
-              <ClassicLogo className="w-48 mb-3" />
-              <span className="text-xs uppercase tracking-widest text-[#ffd000] font-bold mb-2">
+            <div className="fixed inset-0 z-50 bg-[#1a0901]/85 backdrop-blur-sm flex flex-col items-center justify-center px-4 text-center">
+              <ClassicLogo className="w-48 mb-2" />
+              <span className="text-xs uppercase tracking-widest text-[#d4a048] font-bold">
                 {room.mode === "shared"
                   ? "Solo 1v1: Chung 1 Bảng Tranh Giành"
                   : "Solo 1v1: 2 Bảng Đua Tốc Độ"}
               </span>
+              {(() => {
+                const lvInfo = getLevelInfo(room.level);
+                return (
+                  <div className="mt-2 mb-3 px-4 py-2 rounded-xl bg-[#2b1102] border border-[#ffd000]/50">
+                    <div className="text-base sm:text-lg font-black text-[#ffd000]">
+                      {lvInfo.name.toUpperCase()}: {lvInfo.shortRule.toUpperCase()} ({lvInfo.symbol})
+                    </div>
+                    <div className="text-xs text-amber-200/85">{lvInfo.description}</div>
+                  </div>
+                );
+              })()}
               <div className="font-arcade text-8xl font-bold text-[#ffd000] drop-shadow-[0_0_25px_rgba(255,208,0,0.65)] animate-bounce">
                 {room.countdownRemaining}
               </div>
@@ -903,7 +1080,9 @@ export const App: React.FC = () => {
                 <ClassicLogo className="w-40 mx-auto" />
                 <h2 className="text-2xl font-black text-[#ffd000]">
                   {offlineGame.won
-                    ? `HOÀN THÀNH BÀN ${offlineGame.level}!`
+                    ? offlineGame.level >= TOTAL_LEVELS
+                      ? "PHÁ ĐẢO ĐỦ 9 MÀN PIKACHU!"
+                      : `HOÀN THÀNH MÀN ${offlineGame.level}!`
                     : "HẾT THỜI GIAN!"}
                 </h2>
                 <p className="text-amber-200 text-sm">
@@ -912,27 +1091,38 @@ export const App: React.FC = () => {
                     {offlineGame.score}
                   </strong>
                 </p>
+                {offlineGame.won && offlineGame.level < TOTAL_LEVELS && (
+                  <p className="text-xs text-lime-300 font-bold">
+                    Tiếp theo — Màn {offlineGame.level + 1}:{" "}
+                    {getLevelInfo(offlineGame.level + 1).shortRule} (
+                    {getLevelInfo(offlineGame.level + 1).symbol})
+                  </p>
+                )}
                 <div className="flex gap-3 pt-2">
                   {offlineGame.won ? (
                     <button
                       type="button"
                       onClick={() =>
                         startOfflineClassic(
-                          offlineGame.level + 1,
-                          offlineGame.score
+                          offlineGame.level >= TOTAL_LEVELS
+                            ? 1
+                            : offlineGame.level + 1,
+                          offlineGame.level >= TOTAL_LEVELS ? 0 : offlineGame.score
                         )
                       }
                       className="flex-1 py-2.5 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black cursor-pointer"
                     >
-                      Qua Bàn {offlineGame.level + 1}
+                      {offlineGame.level >= TOTAL_LEVELS
+                        ? "Chơi lại từ Màn 1"
+                        : `Qua Màn ${offlineGame.level + 1}`}
                     </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => startOfflineClassic(1, 0)}
+                      onClick={() => startOfflineClassic(offlineGame.level, 0)}
                       className="flex-1 py-2.5 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black cursor-pointer"
                     >
-                      Chơi lại từ đầu
+                      Thử lại Màn {offlineGame.level}
                     </button>
                   )}
                   <button
@@ -1001,31 +1191,49 @@ export const App: React.FC = () => {
                   })}
                 </div>
 
-                <div className="flex gap-3">
+                <div className="flex flex-col sm:flex-row gap-2.5">
                   {room.players.length === 2 && (
-                    <button
-                      type="button"
-                      disabled={me?.ready}
-                      onClick={() =>
-                        socketRef.current?.emit("request_rematch", {
-                          token: playerToken,
-                        })
-                      }
-                      className="flex-1 py-2.5 px-4 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-50 text-[#2b1102] font-black text-sm flex items-center justify-center gap-1.5 cursor-pointer transition"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      {me?.ready
-                        ? "Đang chờ đối thủ..."
-                        : opponent?.ready
-                        ? "Đồng ý Đấu Lại!"
-                        : "Đấu Lại"}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={me?.ready}
+                        onClick={() =>
+                          socketRef.current?.emit("request_rematch", {
+                            token: playerToken,
+                            nextLevel: true,
+                          })
+                        }
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-50 text-[#2b1102] font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        {me?.ready
+                          ? "Đang chờ đối thủ..."
+                          : opponent?.ready
+                          ? "Đồng ý Đấu Tiếp!"
+                          : `Qua Màn ${(room.level % TOTAL_LEVELS) + 1}`}
+                      </button>
+
+                      {!me?.ready && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            socketRef.current?.emit("request_rematch", {
+                              token: playerToken,
+                              nextLevel: false,
+                            })
+                          }
+                          className="py-2.5 px-3 rounded-xl bg-lime-500/20 hover:bg-lime-500/30 border border-lime-400/40 text-lime-300 font-extrabold text-xs sm:text-sm cursor-pointer transition"
+                        >
+                          Đấu lại {room.levelOption === 0 ? "Ngẫu nhiên" : `Màn ${room.level}`}
+                        </button>
+                      )}
+                    </>
                   )}
 
                   <button
                     type="button"
                     onClick={handleLeaveOnlineRoom}
-                    className="flex-1 py-2.5 px-4 rounded-xl bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-amber-100 font-bold text-sm cursor-pointer transition"
+                    className="py-2.5 px-4 rounded-xl bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-amber-100 font-bold text-xs sm:text-sm cursor-pointer transition"
                   >
                     Về Sảnh
                   </button>
@@ -1152,6 +1360,26 @@ export const App: React.FC = () => {
               </button>
             </div>
 
+            {/* 9-Level Selector in Private Waiting Room */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] block">
+                Chọn Màn & Quy Luật Dồn Ô{" "}
+                {room.hostToken !== playerToken && "(Do chủ phòng chọn)"}
+              </label>
+              <LevelSelector
+                value={room.levelOption}
+                activePreviewLevel={room.level}
+                disabled={room.hostToken !== playerToken}
+                onChange={(lvOpt) =>
+                  socketRef.current?.emit("set_room_level", {
+                    token: playerToken,
+                    levelOption: lvOpt,
+                  })
+                }
+                compact
+              />
+            </div>
+
             {/* 2 Player Slots */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[1, 2].map((seatNum) => {
@@ -1200,6 +1428,19 @@ export const App: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Online Users List right inside Private Waiting Room when waiting for 2nd player */}
+            {room.players.length < 2 && (
+              <OnlineUsersPanel
+                users={onlineUsers}
+                myToken={playerToken}
+                currentRoomId={room.roomId}
+                roomFull={room.players.length >= 2}
+                isConnected={isConnected}
+                onInvite={handleInvitePlayer}
+                compact
+              />
+            )}
 
             {room.hostToken === playerToken ? (
               <button
@@ -1293,23 +1534,53 @@ export const App: React.FC = () => {
           </div>
 
           {/* Instant Classic Single-Player Banner */}
-          <div className="bg-gradient-to-r from-[#4a2104] via-[#381703] to-[#4a2104] border-2 border-[#d49b35] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xl">
-            <div className="text-center sm:text-left">
-              <div className="text-base sm:text-lg font-black text-[#ffd000]">
-                CHƠI PIKACHU CỔ ĐIỂN (1 NGƯỜI - OFFLINE)
+          <div className="bg-gradient-to-r from-[#4a2104] via-[#381703] to-[#4a2104] border-2 border-[#d49b35] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="text-center sm:text-left">
+                <div className="text-base sm:text-lg font-black text-[#ffd000]">
+                  CHƠI PIKACHU CỔ ĐIỂN ĐỦ 9 MÀN (1 NGƯỜI - OFFLINE)
+                </div>
+                <p className="text-xs sm:text-sm text-amber-200/85">
+                  Chọn màn bất kỳ (Màn 1 → Màn 9) để luyện tập quy luật dồn ô hoặc leo tháp tuần tự không cần chờ mạng!
+                </p>
               </div>
-              <p className="text-xs sm:text-sm text-amber-200/85">
-                Vào ngay giao diện Bàn 1 • 10 Lượt đổi • Thanh thời gian cổ điển không cần chờ mạng!
-              </p>
+              <button
+                type="button"
+                onClick={() => startOfflineClassic(offlineStartLevel, 0)}
+                className="px-6 py-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black text-sm sm:text-base shadow-[0_4px_0_#9e621e] active:translate-y-0.5 transition flex items-center gap-2 shrink-0 cursor-pointer"
+              >
+                <Play className="w-5 h-5 fill-[#2b1102]" />
+                CHƠI NGAY MÀN {offlineStartLevel}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => startOfflineClassic(1, 0)}
-              className="px-6 py-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black text-sm sm:text-base shadow-[0_4px_0_#9e621e] active:translate-y-0.5 transition flex items-center gap-2 shrink-0 cursor-pointer"
-            >
-              <Play className="w-5 h-5 fill-[#2b1102]" />
-              CHƠI NGAY BÀN 1
-            </button>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#6e3a0c]/60">
+              <span className="text-xs font-bold text-[#c7953b] mr-1">
+                Màn bắt đầu:
+              </span>
+              {LEVEL_CONFIGS.map((lv) => (
+                <button
+                  key={lv.level}
+                  type="button"
+                  onClick={() => setOfflineStartLevel(lv.level)}
+                  title={`${lv.name}: ${lv.shortRule} — ${lv.description}`}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition cursor-pointer ${
+                    offlineStartLevel === lv.level
+                      ? "bg-[#ffd000] text-[#2b1102] border-[#ffd000]"
+                      : "bg-[#220d01]/80 text-amber-200 border-[#6e3a0c] hover:border-[#ffd000]/60"
+                  }`}
+                >
+                  {lv.level} {lv.symbol}
+                </button>
+              ))}
+              <span className="text-xs text-amber-200/80 ml-1">
+                —{" "}
+                <strong className="text-[#ffd000]">
+                  {getLevelInfo(offlineStartLevel).shortRule}:
+                </strong>{" "}
+                {getLevelInfo(offlineStartLevel).description}
+              </span>
+            </div>
           </div>
 
           {/* 1v1 Online Arena Box */}
@@ -1391,6 +1662,25 @@ export const App: React.FC = () => {
                 </p>
               </button>
             </div>
+
+            {/* 9-Level Selector for 1v1 Online */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] block">
+                Chọn Màn & Quy Luật Dồn Ô Cho Trận Đấu 1v1
+              </label>
+              <LevelSelector
+                value={selectedLevelOption}
+                onChange={setSelectedLevelOption}
+              />
+            </div>
+
+            {/* Online Users List on Home Lobby (1-click challenge creates room & sends invite) */}
+            <OnlineUsersPanel
+              users={onlineUsers}
+              myToken={playerToken}
+              isConnected={isConnected}
+              onInvite={handleInvitePlayer}
+            />
 
             {/* Private Room & Quick Match */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

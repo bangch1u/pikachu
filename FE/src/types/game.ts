@@ -24,6 +24,8 @@ export interface ClientRoomSnapshot {
   isPrivate: boolean;
   hostToken: string;
   mode: GameMode;
+  levelOption: number;
+  level: number;
   status: RoomStatus;
   rows: number;
   cols: number;
@@ -49,6 +51,7 @@ export interface MatchSuccessPayload {
   pointsEarned: number;
   combo: number;
   shuffled: boolean;
+  level: number;
   updatedBoard?: number[][];
   opponentOccupiedMask?: boolean[][];
   players: PublicPlayerInfo[];
@@ -61,4 +64,24 @@ export interface LightningEffect {
   points: number;
   combo: number;
   target: Point;
+}
+
+export type OnlineUserStatus = "lobby" | "searching" | "in_room" | "playing";
+
+export interface PublicOnlineUser {
+  token: string;
+  name: string;
+  status: OnlineUserStatus;
+  roomId?: string;
+}
+
+export interface RoomInvitePayload {
+  inviteId: string;
+  fromToken: string;
+  fromName: string;
+  roomId: string;
+  mode: GameMode;
+  levelOption: number;
+  level: number;
+  sentAt: number;
 }

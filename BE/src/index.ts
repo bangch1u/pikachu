@@ -67,14 +67,57 @@ io.on("connection", (socket) => {
   );
 
   socket.on(
+    "update_name",
+    (payload: { token: string; name: string }) => {
+      if (!payload?.token) return;
+      roomManager.updatePlayerName(socket, payload.token, payload.name);
+    }
+  );
+
+  socket.on(
+    "invite_player",
+    (payload: {
+      token: string;
+      name: string;
+      targetToken: string;
+      mode?: GameMode;
+      levelOption?: number;
+    }) => {
+      if (!payload?.token || !payload?.targetToken) return;
+      roomManager.invitePlayer(
+        socket,
+        payload.token,
+        payload.name,
+        payload.targetToken,
+        payload.mode,
+        payload.levelOption
+      );
+    }
+  );
+
+  socket.on(
+    "decline_invite",
+    (payload: { token: string; fromToken: string }) => {
+      if (!payload?.token || !payload?.fromToken) return;
+      roomManager.declineInvite(socket, payload.fromToken, payload.token);
+    }
+  );
+
+  socket.on(
     "create_room",
-    (payload: { token: string; name: string; mode: GameMode }) => {
+    (payload: {
+      token: string;
+      name: string;
+      mode: GameMode;
+      levelOption?: number;
+    }) => {
       if (!payload?.token) return;
       roomManager.createPrivateRoom(
         socket,
         payload.token,
         payload.name,
-        payload.mode
+        payload.mode,
+        payload.levelOption
       );
     }
   );
@@ -100,6 +143,14 @@ io.on("connection", (socket) => {
     }
   );
 
+  socket.on(
+    "set_room_level",
+    (payload: { token: string; levelOption: number }) => {
+      if (!payload?.token) return;
+      roomManager.setRoomLevel(socket, payload.token, payload.levelOption);
+    }
+  );
+
   socket.on("toggle_ready", (payload: { token: string }) => {
     if (!payload?.token) return;
     roomManager.toggleReady(socket, payload.token);
@@ -112,9 +163,20 @@ io.on("connection", (socket) => {
 
   socket.on(
     "find_match",
-    (payload: { token: string; name: string; mode: GameMode }) => {
+    (payload: {
+      token: string;
+      name: string;
+      mode: GameMode;
+      levelOption?: number;
+    }) => {
       if (!payload?.token) return;
-      roomManager.findMatch(socket, payload.token, payload.name, payload.mode);
+      roomManager.findMatch(
+        socket,
+        payload.token,
+        payload.name,
+        payload.mode,
+        payload.levelOption
+      );
     }
   );
 
@@ -141,10 +203,13 @@ io.on("connection", (socket) => {
     roomManager.requestManualShuffle(socket, payload.token);
   });
 
-  socket.on("request_rematch", (payload: { token: string }) => {
-    if (!payload?.token) return;
-    roomManager.requestRematch(socket, payload.token);
-  });
+  socket.on(
+    "request_rematch",
+    (payload: { token: string; nextLevel?: boolean }) => {
+      if (!payload?.token) return;
+      roomManager.requestRematch(socket, payload.token, Boolean(payload.nextLevel));
+    }
+  );
 
   socket.on("leave_room", (payload: { token: string }) => {
     if (!payload?.token) return;

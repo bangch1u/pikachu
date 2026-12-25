@@ -29,6 +29,10 @@ export interface RoomState {
   isPrivate: boolean;
   hostToken: string;
   mode: GameMode;
+  /** 0 = Random (1..9), 1..9 = Specific chosen level */
+  levelOption: number;
+  /** Active level (1..9) for the current/upcoming match */
+  level: number;
   status: RoomStatus;
   rows: number;
   cols: number;
@@ -41,6 +45,7 @@ export interface RoomState {
   players: PlayerState[];
   winnerToken: string | "draw" | null;
   winReason: string | null;
+  pendingNextLevel?: boolean;
   intervalId?: NodeJS.Timeout;
   createdAt: number;
 }
@@ -66,6 +71,8 @@ export interface ClientRoomSnapshot {
   isPrivate: boolean;
   hostToken: string;
   mode: GameMode;
+  levelOption: number;
+  level: number;
   status: RoomStatus;
   rows: number;
   cols: number;
@@ -91,8 +98,29 @@ export interface MatchSuccessPayload {
   pointsEarned: number;
   combo: number;
   shuffled: boolean;
+  level: number;
   /** Updated board for the receiving client (only sent if their board changed) */
   updatedBoard?: number[][];
   opponentOccupiedMask?: boolean[][];
   players: PublicPlayerInfo[];
+}
+
+export type OnlineUserStatus = "lobby" | "searching" | "in_room" | "playing";
+
+export interface PublicOnlineUser {
+  token: string;
+  name: string;
+  status: OnlineUserStatus;
+  roomId?: string;
+}
+
+export interface RoomInvitePayload {
+  inviteId: string;
+  fromToken: string;
+  fromName: string;
+  roomId: string;
+  mode: GameMode;
+  levelOption: number;
+  level: number;
+  sentAt: number;
 }

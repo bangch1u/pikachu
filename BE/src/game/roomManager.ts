@@ -1,5 +1,7 @@
 import { Server, Socket } from "socket.io";
 import {
+  applyLevelGravity,
+  clampLevel,
   cloneBoard,
   countRemainingTiles,
   DEFAULT_COLS,
@@ -11,13 +13,17 @@ import {
   generateBoard,
   Point,
   shuffleBoardInPlace,
+  TOTAL_LEVELS,
 } from "../engine/pikachu";
 import {
   ClientRoomSnapshot,
   GameMode,
   MatchSuccessPayload,
+  OnlineUserStatus,
   PlayerState,
+  PublicOnlineUser,
   PublicPlayerInfo,
+  RoomInvitePayload,
   RoomState,
 } from "./types";
 
@@ -31,6 +37,7 @@ interface QueueEntry {
   token: string;
   socketId: string;
   name: string;
+  levelOption: number;
 }
 
 export class RoomManager {
@@ -38,6 +45,11 @@ export class RoomManager {
   private rooms = new Map<string, RoomState>();
   private playerToRoom = new Map<string, string>();
   private socketToToken = new Map<string, string>();
+  private onlineUsers = new Map<
+    string,
+    { token: string; socketId: string; name: string }
+  >();
+  private inviteCooldowns = new Map<string, number>();
   private queues: Record<GameMode, QueueEntry[]> = {
     shared: [],
     dual: [],
@@ -49,15 +61,77 @@ export class RoomManager {
 
   public getStats() {
     return {
+      onlineUsers: this.onlineUsers.size,
       activeRooms: this.rooms.size,
       queueShared: this.queues.shared.length,
       queueDual: this.queues.dual.length,
     };
   }
 
+  private getOnlineUsersSnapshot(): PublicOnlineUser[] {
+    const list: PublicOnlineUser[] = [];
+
+    for (const [token, user] of this.onlineUsers.entries()) {
+      const sock = this.io.sockets.sockets.get(user.socketId);
+      if (!sock) {
+        this.onlineUsers.delete(token);
+        continue;
+      }
+
+      let status: OnlineUserStatus = "lobby";
+      const roomId = this.playerToRoom.get(token);
+      const room = roomId ? this.rooms.get(roomId) : undefined;
+
+      if (room) {
+        if (room.status === "playing" || room.status === "countdown") {
+          status = "playing";
+        } else {
+          status = "in_room";
+        }
+      } else if (
+        this.queues.shared.some((q) => q.token === token) ||
+        this.queues.dual.some((q) => q.token === token)
+      ) {
+        status = "searching";
+      }
+
+      list.push({
+        token: user.token,
+        name: user.name,
+        status,
+        roomId: room?.status === "waiting" ? room.roomId : undefined,
+      });
+    }
+
+    return list;
+  }
+
+  public broadcastOnlineUsers() {
+    const users = this.getOnlineUsersSnapshot();
+    this.io.emit("online_users", { users });
+  }
+
   private sanitizeName(rawName?: string): string {
     const cleaned = (rawName ?? "").trim().slice(0, 18);
     return cleaned || `Trainer_${Math.floor(100 + Math.random() * 900)}`;
+  }
+
+  private sanitizeLevelOption(raw?: number): number {
+    if (raw === undefined || raw === null || !Number.isFinite(raw)) return 0;
+    const n = Math.round(raw);
+    if (n <= 0) return 0; // 0 = Random (1..9)
+    return clampLevel(n);
+  }
+
+  private pickRandomLevel(excludeLevel?: number): number {
+    if (!excludeLevel || TOTAL_LEVELS <= 1) {
+      return Math.floor(Math.random() * TOTAL_LEVELS) + 1;
+    }
+    const candidates: number[] = [];
+    for (let lv = 1; lv <= TOTAL_LEVELS; lv++) {
+      if (lv !== excludeLevel) candidates.push(lv);
+    }
+    return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
   private generateRoomCode(): string {
@@ -125,6 +199,8 @@ export class RoomManager {
       isPrivate: room.isPrivate,
       hostToken: room.hostToken,
       mode: room.mode,
+      levelOption: room.levelOption,
+      level: room.level,
       status: room.status,
       rows: room.rows,
       cols: room.cols,
@@ -186,17 +262,35 @@ export class RoomManager {
     if (!token) return;
     this.socketToToken.set(socket.id, token);
 
+    const prevUser = this.onlineUsers.get(token);
+    const cleanName =
+      name && name.trim()
+        ? this.sanitizeName(name)
+        : prevUser?.name ?? this.sanitizeName(name);
+    this.onlineUsers.set(token, {
+      token,
+      socketId: socket.id,
+      name: cleanName,
+    });
+
     const existingRoomId = this.playerToRoom.get(token);
-    if (!existingRoomId) return;
+    if (!existingRoomId) {
+      this.broadcastOnlineUsers();
+      return;
+    }
 
     const room = this.rooms.get(existingRoomId);
     if (!room) {
       this.playerToRoom.delete(token);
+      this.broadcastOnlineUsers();
       return;
     }
 
     const player = room.players.find((p) => p.token === token);
-    if (!player) return;
+    if (!player) {
+      this.broadcastOnlineUsers();
+      return;
+    }
 
     if (player.disconnectTimer) {
       clearTimeout(player.disconnectTimer);
@@ -206,7 +300,7 @@ export class RoomManager {
     player.socketId = socket.id;
     player.connected = true;
     if (name && name.trim()) {
-      player.name = this.sanitizeName(name);
+      player.name = cleanName;
     }
 
     socket.join(room.roomId);
@@ -215,9 +309,160 @@ export class RoomManager {
       connected: true,
     });
     this.emitRoomSnapshot(room);
+    this.broadcastOnlineUsers();
   }
 
-  public createPrivateRoom(socket: Socket, token: string, name: string, mode: GameMode) {
+  public updatePlayerName(socket: Socket, token: string, rawName: string) {
+    if (!token) return;
+    const cleanName = this.sanitizeName(rawName);
+    const existing = this.onlineUsers.get(token);
+    this.onlineUsers.set(token, {
+      token,
+      socketId: existing?.socketId ?? socket.id,
+      name: cleanName,
+    });
+
+    const room = this.getRoomByToken(token);
+    if (room && room.status === "waiting") {
+      const player = room.players.find((p) => p.token === token);
+      if (player) {
+        player.name = cleanName;
+        this.emitRoomSnapshot(room);
+      }
+    }
+
+    for (const mode of ["shared", "dual"] as GameMode[]) {
+      for (const q of this.queues[mode]) {
+        if (q.token === token) q.name = cleanName;
+      }
+    }
+
+    this.broadcastOnlineUsers();
+  }
+
+  public invitePlayer(
+    socket: Socket,
+    fromToken: string,
+    fromName: string,
+    targetToken: string,
+    preferredMode?: GameMode,
+    preferredLevelOption?: number
+  ) {
+    if (!fromToken || !targetToken || fromToken === targetToken) return;
+
+    const target = this.onlineUsers.get(targetToken);
+    const targetSock = target
+      ? this.io.sockets.sockets.get(target.socketId)
+      : undefined;
+    if (!target || !targetSock) {
+      socket.emit("action_error", {
+        message: "Người chơi này hiện không còn online.",
+      });
+      this.broadcastOnlineUsers();
+      return;
+    }
+
+    const targetRoom = this.getRoomByToken(targetToken);
+    if (
+      targetRoom &&
+      (targetRoom.status === "playing" || targetRoom.status === "countdown")
+    ) {
+      socket.emit("action_error", {
+        message: `${target.name} đang trong một trận đấu khác!`,
+      });
+      return;
+    }
+
+    const cooldownKey = `${fromToken}->${targetToken}`;
+    const lastSent = this.inviteCooldowns.get(cooldownKey) ?? 0;
+    if (Date.now() - lastSent < 4000) {
+      socket.emit("action_error", {
+        message: "Bạn vừa gửi lời mời, vui lòng đợi vài giây...",
+      });
+      return;
+    }
+
+    let room = this.getRoomByToken(fromToken);
+    if (room && (room.status === "playing" || room.status === "countdown")) {
+      return;
+    }
+
+    // Auto-create a private waiting room if inviter is currently in Lobby / Searching / Finished
+    if (!room || room.status !== "waiting") {
+      this.createPrivateRoom(
+        socket,
+        fromToken,
+        fromName,
+        preferredMode === "dual" ? "dual" : "shared",
+        preferredLevelOption
+      );
+      room = this.getRoomByToken(fromToken);
+    }
+
+    if (!room) return;
+
+    if (room.players.some((p) => p.token === targetToken)) {
+      socket.emit("action_error", {
+        message: `${target.name} đã ở trong phòng của bạn!`,
+      });
+      return;
+    }
+
+    if (room.players.length >= 2) {
+      socket.emit("action_error", {
+        message: "Phòng hiện tại đã đủ 2 người chơi!",
+      });
+      return;
+    }
+
+    this.inviteCooldowns.set(cooldownKey, Date.now());
+    const cleanFromName = this.sanitizeName(fromName);
+    this.onlineUsers.set(fromToken, {
+      token: fromToken,
+      socketId: socket.id,
+      name: cleanFromName,
+    });
+
+    const invitePayload: RoomInvitePayload = {
+      inviteId: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      fromToken,
+      fromName: cleanFromName,
+      roomId: room.roomId,
+      mode: room.mode,
+      levelOption: room.levelOption,
+      level: room.level,
+      sentAt: Date.now(),
+    };
+
+    targetSock.emit("room_invite", invitePayload);
+    socket.emit("invite_sent", {
+      targetName: target.name,
+      roomId: room.roomId,
+    });
+  }
+
+  public declineInvite(
+    _socket: Socket,
+    fromToken: string,
+    declinerToken: string
+  ) {
+    const inviter = this.onlineUsers.get(fromToken);
+    if (!inviter) return;
+    const inviterSock = this.io.sockets.sockets.get(inviter.socketId);
+    if (!inviterSock) return;
+
+    const declinerName =
+      this.onlineUsers.get(declinerToken)?.name ?? "Người chơi";
+    inviterSock.emit("invite_declined", { targetName: declinerName });
+  }
+
+  public createPrivateRoom(
+    socket: Socket,
+    token: string,
+    name: string,
+    mode: GameMode,
+    rawLevelOption?: number
+  ) {
     this.leaveCurrentRoom(socket, token);
     this.removeFromQueues(token);
     this.socketToToken.set(socket.id, token);
@@ -227,6 +472,9 @@ export class RoomManager {
     const cols = DEFAULT_COLS;
     const totalTiles = rows * cols;
     const emptyBoard = Array.from({ length: rows + 2 }, () => Array(cols + 2).fill(0));
+    const levelOption = this.sanitizeLevelOption(rawLevelOption);
+    const initialLevel =
+      levelOption === 0 ? this.pickRandomLevel() : clampLevel(levelOption);
 
     const host = this.createFreshPlayer(token, socket.id, name, 1, true, totalTiles);
 
@@ -235,6 +483,8 @@ export class RoomManager {
       isPrivate: true,
       hostToken: token,
       mode: mode === "dual" ? "dual" : "shared",
+      levelOption,
+      level: initialLevel,
       status: "waiting",
       rows,
       cols,
@@ -251,8 +501,14 @@ export class RoomManager {
 
     this.rooms.set(roomId, room);
     this.playerToRoom.set(token, roomId);
+    this.onlineUsers.set(token, {
+      token,
+      socketId: socket.id,
+      name: host.name,
+    });
     socket.join(roomId);
     this.emitRoomSnapshot(room);
+    this.broadcastOnlineUsers();
   }
 
   public joinPrivateRoom(socket: Socket, token: string, name: string, rawCode: string) {
@@ -298,19 +554,39 @@ export class RoomManager {
     room.players.push(guest);
     room.players.sort((a, b) => a.seat - b.seat);
     this.playerToRoom.set(token, roomId);
+    this.onlineUsers.set(token, {
+      token,
+      socketId: socket.id,
+      name: guest.name,
+    });
     socket.join(roomId);
 
     this.emitRoomSnapshot(room);
+    this.broadcastOnlineUsers();
   }
 
   public setRoomMode(socket: Socket, token: string, mode: GameMode) {
     const room = this.getRoomByToken(token);
-    if (!room || room.status !== "waiting") return;
+    if (!room || (room.status !== "waiting" && room.status !== "finished")) return;
     if (room.hostToken !== token) {
       socket.emit("action_error", { message: "Chỉ chủ phòng mới được đổi chế độ chơi." });
       return;
     }
     room.mode = mode === "dual" ? "dual" : "shared";
+    this.emitRoomSnapshot(room);
+  }
+
+  public setRoomLevel(socket: Socket, token: string, rawLevelOption: number) {
+    const room = this.getRoomByToken(token);
+    if (!room || (room.status !== "waiting" && room.status !== "finished")) return;
+    if (room.hostToken !== token) {
+      socket.emit("action_error", { message: "Chỉ chủ phòng mới được đổi màn chơi." });
+      return;
+    }
+    const levelOption = this.sanitizeLevelOption(rawLevelOption);
+    room.levelOption = levelOption;
+    room.level =
+      levelOption === 0 ? this.pickRandomLevel(room.level) : clampLevel(levelOption);
     this.emitRoomSnapshot(room);
   }
 
@@ -346,8 +622,15 @@ export class RoomManager {
     this.startCountdown(room);
   }
 
-  public findMatch(socket: Socket, token: string, name: string, mode: GameMode) {
+  public findMatch(
+    socket: Socket,
+    token: string,
+    name: string,
+    mode: GameMode,
+    rawLevelOption?: number
+  ) {
     const targetMode: GameMode = mode === "dual" ? "dual" : "shared";
+    const levelOption = this.sanitizeLevelOption(rawLevelOption);
     this.leaveCurrentRoom(socket, token);
     this.removeFromQueues(token);
     this.socketToToken.set(socket.id, token);
@@ -362,35 +645,66 @@ export class RoomManager {
         continue;
       }
 
-      // Match found!
+      // Match found! Resolve level preference fairly between both players
       queue.shift();
+      let resolvedOption = 0;
+      if (candidate.levelOption > 0 && levelOption > 0) {
+        resolvedOption =
+          candidate.levelOption === levelOption
+            ? levelOption
+            : Math.random() < 0.5
+            ? candidate.levelOption
+            : levelOption;
+      } else if (candidate.levelOption > 0) {
+        resolvedOption = candidate.levelOption;
+      } else if (levelOption > 0) {
+        resolvedOption = levelOption;
+      }
+
       this.createMatchedRoom(
         { token: candidate.token, socket: candidateSock, name: candidate.name },
         { token, socket, name },
-        targetMode
+        targetMode,
+        resolvedOption
       );
       return;
     }
 
-    queue.push({ token, socketId: socket.id, name: this.sanitizeName(name) });
+    const cleanName = this.sanitizeName(name);
+    this.onlineUsers.set(token, {
+      token,
+      socketId: socket.id,
+      name: cleanName,
+    });
+    queue.push({
+      token,
+      socketId: socket.id,
+      name: cleanName,
+      levelOption,
+    });
     socket.emit("matchmaking_status", { searching: true, mode: targetMode });
+    this.broadcastOnlineUsers();
   }
 
   public cancelFindMatch(socket: Socket, token: string) {
     this.removeFromQueues(token);
     socket.emit("matchmaking_status", { searching: false, mode: null });
+    this.broadcastOnlineUsers();
   }
 
   private createMatchedRoom(
     p1Info: { token: string; socket: Socket; name: string },
     p2Info: { token: string; socket: Socket; name: string },
-    mode: GameMode
+    mode: GameMode,
+    levelOption: number
   ) {
     const roomId = this.generateRoomCode();
     const rows = DEFAULT_ROWS;
     const cols = DEFAULT_COLS;
     const totalTiles = rows * cols;
     const emptyBoard = Array.from({ length: rows + 2 }, () => Array(cols + 2).fill(0));
+    const initialLevel =
+      levelOption === 0 ? this.pickRandomLevel() : clampLevel(levelOption);
 
     const p1 = this.createFreshPlayer(
       p1Info.token,
@@ -414,6 +728,8 @@ export class RoomManager {
       isPrivate: false,
       hostToken: p1.token,
       mode,
+      levelOption,
+      level: initialLevel,
       status: "waiting",
       rows,
       cols,
@@ -441,7 +757,18 @@ export class RoomManager {
     this.startCountdown(room);
   }
 
-  private prepareMatchBoards(room: RoomState) {
+  private prepareMatchBoards(room: RoomState, advanceNextLevel = false) {
+    if (advanceNextLevel) {
+      room.level = clampLevel((room.level % TOTAL_LEVELS) + 1);
+      if (room.levelOption > 0) {
+        room.levelOption = room.level;
+      }
+    } else if (room.levelOption === 0) {
+      room.level = this.pickRandomLevel(room.winnerToken ? room.level : undefined);
+    } else {
+      room.level = clampLevel(room.levelOption);
+    }
+
     const initialBoard = generateBoard(room.rows, room.cols, DEFAULT_POKEMON_TYPES);
     room.sharedBoard = cloneBoard(initialBoard);
     room.timeRemaining = room.durationSeconds;
@@ -461,16 +788,17 @@ export class RoomManager {
     }
   }
 
-  private startCountdown(room: RoomState) {
+  private startCountdown(room: RoomState, advanceNextLevel = false) {
     if (room.intervalId) {
       clearInterval(room.intervalId);
       room.intervalId = undefined;
     }
 
-    this.prepareMatchBoards(room);
+    this.prepareMatchBoards(room, advanceNextLevel);
     room.status = "countdown";
     room.countdownRemaining = COUNTDOWN_SECONDS;
     this.emitRoomSnapshot(room);
+    this.broadcastOnlineUsers();
 
     room.intervalId = setInterval(() => {
       if (room.status === "countdown") {
@@ -516,6 +844,9 @@ export class RoomManager {
     targetBoard[p1.r][p1.c] = 0;
     targetBoard[p2.r][p2.c] = 0;
 
+    // Apply Classic Pikachu level gravity / shifting rule (Levels 1..9)
+    applyLevelGravity(targetBoard, room.level);
+
     // Combo & Score calculation
     const now = Date.now();
     if (actor.lastMatchAt > 0 && now - actor.lastMatchAt <= COMBO_WINDOW_MS) {
@@ -549,6 +880,7 @@ export class RoomManager {
         pointsEarned,
         combo: actor.combo,
         shuffled,
+        level: room.level,
         updatedBoard: room.sharedBoard,
         players: publicPlayers,
       };
@@ -584,6 +916,7 @@ export class RoomManager {
           pointsEarned,
           combo: actor.combo,
           shuffled: isActor ? shuffled : false,
+          level: room.level,
           updatedBoard: isActor ? targetBoard : undefined,
           opponentOccupiedMask: !isActor ? actorMask : undefined,
           players: publicPlayers,
@@ -654,7 +987,7 @@ export class RoomManager {
     });
   }
 
-  public requestRematch(socket: Socket, token: string) {
+  public requestRematch(socket: Socket, token: string, advanceNextLevel = false) {
     const room = this.getRoomByToken(token);
     if (!room || room.status !== "finished") return;
 
@@ -662,12 +995,17 @@ export class RoomManager {
     if (!actor) return;
 
     actor.ready = true;
+    if (advanceNextLevel) {
+      room.pendingNextLevel = true;
+    }
     this.io.to(room.roomId).emit("players_updated", {
       players: this.toPublicPlayers(room),
     });
 
     if (room.players.length === 2 && room.players.every((p) => p.ready && p.connected)) {
-      this.startCountdown(room);
+      const shouldAdvance = Boolean(room.pendingNextLevel);
+      room.pendingNextLevel = false;
+      this.startCountdown(room, shouldAdvance);
     }
   }
 
@@ -727,6 +1065,7 @@ export class RoomManager {
     room.status = "finished";
     room.winnerToken = winnerToken;
     room.winReason = winReason;
+    room.pendingNextLevel = false;
     for (const p of room.players) {
       p.ready = false;
     }
@@ -737,6 +1076,7 @@ export class RoomManager {
       winReason,
       players: this.toPublicPlayers(room),
     });
+    this.broadcastOnlineUsers();
   }
 
   public leaveCurrentRoom(socket: Socket, token: string) {
@@ -769,6 +1109,7 @@ export class RoomManager {
     room.players = room.players.filter((p) => p.token !== token);
     if (room.players.length === 0) {
       this.destroyRoom(roomId);
+      this.broadcastOnlineUsers();
       return;
     }
 
@@ -779,6 +1120,7 @@ export class RoomManager {
       room.players[0].ready = true;
     }
     this.emitRoomSnapshot(room);
+    this.broadcastOnlineUsers();
   }
 
   public handleDisconnect(socket: Socket) {
@@ -786,18 +1128,32 @@ export class RoomManager {
     this.socketToToken.delete(socket.id);
     if (!token) return;
 
+    const currentUser = this.onlineUsers.get(token);
+    if (currentUser?.socketId === socket.id) {
+      this.onlineUsers.delete(token);
+    }
     this.removeFromQueues(token);
 
     const roomId = this.playerToRoom.get(token);
-    if (!roomId) return;
+    if (!roomId) {
+      this.broadcastOnlineUsers();
+      return;
+    }
 
     const room = this.rooms.get(roomId);
-    if (!room) return;
+    if (!room) {
+      this.broadcastOnlineUsers();
+      return;
+    }
 
     const player = room.players.find((p) => p.token === token);
-    if (!player || player.socketId !== socket.id) return;
+    if (!player || player.socketId !== socket.id) {
+      this.broadcastOnlineUsers();
+      return;
+    }
 
     player.connected = false;
+    this.broadcastOnlineUsers();
     this.io.to(room.roomId).emit("opponent_connection", {
       token: player.token,
       connected: false,
