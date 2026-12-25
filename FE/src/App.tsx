@@ -1,0 +1,1483 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { io, Socket } from "socket.io-client";
+import {
+  Check,
+  Copy,
+  Crown,
+  Lightbulb,
+  Link2,
+  Loader2,
+  LogOut,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Swords,
+  Trophy,
+  Users,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+  Zap,
+} from "lucide-react";
+import {
+  cloneBoard,
+  countRemainingTiles,
+  DEFAULT_COLS,
+  DEFAULT_POKEMON_TYPES,
+  DEFAULT_ROWS,
+  ensurePlayableBoard,
+  findAnyValidPair,
+  findPath,
+  generateBoard,
+  Point,
+  shuffleBoardInPlace,
+} from "./engine/pikachu";
+import { ClassicLogo } from "./components/ClassicLogo";
+import { PikachuBoard } from "./components/PikachuBoard";
+import { OpponentMiniBoard } from "./components/OpponentMiniBoard";
+import {
+  ClientRoomSnapshot,
+  GameMode,
+  LightningEffect,
+  MatchSuccessPayload,
+} from "./types/game";
+import { sfx } from "./utils/sound";
+
+const BACKEND_URL =
+  (import.meta.env.VITE_BACKEND_URL as string | undefined)?.replace(/\/$/, "") ||
+  "http://localhost:4000";
+
+function getOrCreateTabToken(): string {
+  const key = "pikachu_player_token";
+  let token = sessionStorage.getItem(key);
+  if (!token) {
+    token = `p_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+    sessionStorage.setItem(key, token);
+  }
+  return token;
+}
+
+interface OfflineGameState {
+  level: number;
+  board: number[][];
+  score: number;
+  combo: number;
+  maxCombo: number;
+  pairsMatched: number;
+  lastMatchAt: number;
+  hintsLeft: number;
+  shufflesLeft: number;
+  durationSeconds: number;
+  timeRemaining: number;
+  finished: boolean;
+  won: boolean;
+}
+
+/**
+ * Classic Vertical Time Progress Bar on the Right Side (Lime -> Yellow -> Red)
+ */
+const ClassicVerticalTimeBar: React.FC<{
+  timeRemaining: number;
+  durationSeconds: number;
+}> = ({ timeRemaining, durationSeconds }) => {
+  const pct =
+    durationSeconds > 0
+      ? Math.max(0, Math.min(100, (timeRemaining / durationSeconds) * 100))
+      : 0;
+
+  return (
+    <div className="flex items-end gap-1.5 self-stretch">
+      {/* 900 / 956 = 94.14% height centered aligns top & bottom exactly with the 9 inner tile rows */}
+      <div className="relative h-[94.14%] my-auto flex items-center">
+        <div className="relative w-4 sm:w-[22px] h-full min-h-[240px] rounded-full bg-[#1a0901] border border-[#5c300c] shadow-[inset_0_2px_6px_rgba(0,0,0,0.95)] overflow-hidden">
+          <div
+            className="absolute inset-0 transition-[clip-path] duration-700 ease-linear"
+            style={{
+              background:
+                "linear-gradient(to bottom, #65e000 0%, #c8e600 28%, #ffd000 55%, #ea580c 80%, #b91c1c 100%)",
+              boxShadow: "inset 3px 0 5px rgba(255,255,255,0.35)",
+              clipPath: `inset(${100 - pct}% 0 0 0 round 9999px)`,
+            }}
+          />
+        </div>
+      </div>
+
+      <span className="hidden xl:inline text-xs sm:text-sm font-bold text-[#c7953b] whitespace-nowrap mb-3 select-none">
+        Thời gian
+      </span>
+    </div>
+  );
+};
+
+export const App: React.FC = () => {
+  const [playerToken] = useState<string>(() => getOrCreateTabToken());
+  const [playerName, setPlayerName] = useState<string>(
+    () =>
+      localStorage.getItem("pikachu_trainer_name") ||
+      `Player_${Math.floor(100 + Math.random() * 900)}`
+  );
+  const [selectedMode, setSelectedMode] = useState<GameMode>("shared");
+  const [joinCodeInput, setJoinCodeInput] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get("room") || "").toUpperCase();
+  });
+
+  // Socket & Server connection states
+  const socketRef = useRef<Socket | null>(null);
+  const [isConnected, setIsConnected] = useState<boolean>(false);
+  const [isWakingServer, setIsWakingServer] = useState<boolean>(true);
+  const [searchingMode, setSearchingMode] = useState<GameMode | null>(null);
+
+  // Online room state
+  const [room, setRoom] = useState<ClientRoomSnapshot | null>(null);
+  const [opponentGraceSeconds, setOpponentGraceSeconds] = useState<number | null>(null);
+
+  // Offline Classic Pikachu state
+  const [offlineGame, setOfflineGame] = useState<OfflineGameState | null>(null);
+
+  // Board interaction states
+  const [selectedCell, setSelectedCell] = useState<Point | null>(null);
+  const [hintPair, setHintPair] = useState<{ p1: Point; p2: Point } | null>(null);
+  const [rejectedPair, setRejectedPair] = useState<{ p1: Point; p2: Point } | null>(null);
+  const [lightnings, setLightnings] = useState<LightningEffect[]>([]);
+  const [boardShaking, setBoardShaking] = useState<boolean>(false);
+
+  // UI feedback states
+  const [muted, setMuted] = useState<boolean>(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    localStorage.setItem("pikachu_trainer_name", playerName);
+  }, [playerName]);
+
+  const spawnLightning = useCallback(
+    (path: Point[], isMe: boolean, points: number, combo: number) => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const target = path[path.length - 1] ?? { r: 1, c: 1 };
+      setLightnings((prev) => [...prev, { id, path, isMe, points, combo, target }]);
+
+      if (isMe && combo >= 3) {
+        setBoardShaking(true);
+        setTimeout(() => setBoardShaking(false), 280);
+      }
+
+      setTimeout(() => {
+        setLightnings((prev) => prev.filter((item) => item.id !== id));
+      }, 650);
+    },
+    []
+  );
+
+  // Pre-warm Render Free Tier backend + connect Socket.IO
+  useEffect(() => {
+    fetch(`${BACKEND_URL}/health`)
+      .then(() => setIsWakingServer(false))
+      .catch(() => {});
+
+    const socket = io(BACKEND_URL, {
+      transports: ["websocket", "polling"],
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+    });
+    socketRef.current = socket;
+
+    socket.on("connect", () => {
+      setIsConnected(true);
+      setIsWakingServer(false);
+      socket.emit("register_session", {
+        token: playerToken,
+        name: localStorage.getItem("pikachu_trainer_name") || undefined,
+      });
+    });
+
+    socket.on("disconnect", () => {
+      setIsConnected(false);
+    });
+
+    socket.on(
+      "matchmaking_status",
+      (data: { searching: boolean; mode: GameMode | null }) => {
+        setSearchingMode(data.searching ? data.mode : null);
+      }
+    );
+
+    socket.on("room_snapshot", (snapshot: ClientRoomSnapshot) => {
+      setRoom(snapshot);
+      setSearchingMode(null);
+      setOpponentGraceSeconds(null);
+      if (snapshot.status === "countdown") {
+        setSelectedCell(null);
+        setHintPair(null);
+        sfx.tick();
+      }
+    });
+
+    socket.on("countdown_tick", (data: { countdownRemaining: number }) => {
+      sfx.tick();
+      setRoom((prev) =>
+        prev ? { ...prev, countdownRemaining: data.countdownRemaining } : prev
+      );
+    });
+
+    socket.on("timer_tick", (data: { timeRemaining: number }) => {
+      setRoom((prev) =>
+        prev ? { ...prev, timeRemaining: data.timeRemaining } : prev
+      );
+    });
+
+    socket.on("match_success", (payload: MatchSuccessPayload) => {
+      const isMe = payload.actorToken === playerToken;
+
+      if (isMe) {
+        sfx.match(payload.combo);
+        setSelectedCell(null);
+        setHintPair(null);
+      } else {
+        sfx.opponentMatch();
+      }
+
+      setRoom((prev) => {
+        if (!prev) return prev;
+
+        if (!isMe && prev.mode === "shared") {
+          setSelectedCell((currSel) => {
+            if (!currSel) return null;
+            if (
+              (currSel.r === payload.p1.r && currSel.c === payload.p1.c) ||
+              (currSel.r === payload.p2.r && currSel.c === payload.p2.c)
+            ) {
+              return null;
+            }
+            return currSel;
+          });
+        }
+
+        if (isMe || prev.mode === "shared") {
+          spawnLightning(payload.path, isMe, payload.pointsEarned, payload.combo);
+        }
+
+        if (payload.shuffled) {
+          sfx.shuffle();
+          showToast("Hết nước đi! Hệ thống đã tự động đổi vị trí.");
+        }
+
+        return {
+          ...prev,
+          myBoard: payload.updatedBoard ?? prev.myBoard,
+          opponentOccupiedMask:
+            payload.opponentOccupiedMask ?? prev.opponentOccupiedMask,
+          players: payload.players,
+        };
+      });
+    });
+
+    socket.on("match_rejected", (data: { p1: Point; p2: Point }) => {
+      sfx.error();
+      setSelectedCell(null);
+      setRejectedPair({ p1: data.p1, p2: data.p2 });
+      setTimeout(() => setRejectedPair(null), 260);
+    });
+
+    socket.on(
+      "hint_result",
+      (data: { p1: Point; p2: Point; hintsLeft: number }) => {
+        sfx.select();
+        setHintPair({ p1: data.p1, p2: data.p2 });
+        setTimeout(() => setHintPair(null), 2800);
+      }
+    );
+
+    socket.on(
+      "manual_shuffle_done",
+      (data: { updatedBoard: number[][]; shufflesLeft: number }) => {
+        sfx.shuffle();
+        setSelectedCell(null);
+        setHintPair(null);
+        setRoom((prev) =>
+          prev ? { ...prev, myBoard: data.updatedBoard } : prev
+        );
+        showToast(`Đã đổi vị trí! (Còn ${data.shufflesLeft} lượt)`);
+      }
+    );
+
+    socket.on("players_updated", (data: { players: ClientRoomSnapshot["players"] }) => {
+      setRoom((prev) => (prev ? { ...prev, players: data.players } : prev));
+    });
+
+    socket.on(
+      "opponent_connection",
+      (data: { token: string; connected: boolean; graceSeconds?: number }) => {
+        if (data.token === playerToken) return;
+        if (!data.connected) {
+          setOpponentGraceSeconds(data.graceSeconds ?? 15);
+          showToast("Đối thủ mất kết nối! Chờ tối đa 15 giây...");
+        } else {
+          setOpponentGraceSeconds(null);
+          showToast("Đối thủ đã kết nối lại!");
+        }
+      }
+    );
+
+    socket.on(
+      "game_over",
+      (data: {
+        winnerToken: string | "draw" | null;
+        winReason: string;
+        players: ClientRoomSnapshot["players"];
+      }) => {
+        if (data.winnerToken === playerToken) {
+          sfx.victory();
+        } else {
+          sfx.defeat();
+        }
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: "finished",
+                winnerToken: data.winnerToken,
+                winReason: data.winReason,
+                players: data.players,
+              }
+            : prev
+        );
+      }
+    );
+
+    socket.on("action_error", (data: { message: string }) => {
+      sfx.error();
+      showToast(data.message);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [playerToken, showToast, spawnLightning]);
+
+  // Offline Classic Pikachu timer
+  useEffect(() => {
+    if (!offlineGame || offlineGame.finished) return;
+    const timer = setInterval(() => {
+      setOfflineGame((prev) => {
+        if (!prev || prev.finished) return prev;
+        if (prev.timeRemaining <= 1) {
+          sfx.defeat();
+          return { ...prev, timeRemaining: 0, finished: true, won: false };
+        }
+        return { ...prev, timeRemaining: prev.timeRemaining - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [offlineGame]);
+
+  const toggleMute = () => {
+    const next = !muted;
+    sfx.muted = next;
+    setMuted(next);
+  };
+
+  // Lobby Actions
+  const handleQuickMatch = () => {
+    if (!socketRef.current || !isConnected) {
+      showToast("Đang kết nối tới Server, vui lòng đợi...");
+      return;
+    }
+    if (searchingMode) {
+      socketRef.current.emit("cancel_find_match", { token: playerToken });
+    } else {
+      socketRef.current.emit("find_match", {
+        token: playerToken,
+        name: playerName,
+        mode: selectedMode,
+      });
+    }
+  };
+
+  const handleCreatePrivateRoom = () => {
+    if (!socketRef.current || !isConnected) {
+      showToast("Đang kết nối tới Server, vui lòng đợi...");
+      return;
+    }
+    socketRef.current.emit("create_room", {
+      token: playerToken,
+      name: playerName,
+      mode: selectedMode,
+    });
+  };
+
+  const handleJoinPrivateRoom = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const code = joinCodeInput.trim().toUpperCase();
+    if (!code) {
+      showToast("Vui lòng nhập mã phòng 6 ký tự!");
+      return;
+    }
+    if (!socketRef.current || !isConnected) {
+      showToast("Đang kết nối tới Server, vui lòng đợi...");
+      return;
+    }
+    socketRef.current.emit("join_room", {
+      token: playerToken,
+      name: playerName,
+      roomId: code,
+    });
+  };
+
+  const startOfflineClassic = (level = 1, carryScore = 0) => {
+    if (searchingMode && socketRef.current) {
+      socketRef.current.emit("cancel_find_match", { token: playerToken });
+    }
+    const board = generateBoard(DEFAULT_ROWS, DEFAULT_COLS, DEFAULT_POKEMON_TYPES);
+    setSelectedCell(null);
+    setHintPair(null);
+    setOfflineGame({
+      level,
+      board,
+      score: carryScore,
+      combo: 0,
+      maxCombo: 0,
+      pairsMatched: 0,
+      lastMatchAt: 0,
+      hintsLeft: 5,
+      shufflesLeft: 10, // Authentic Classic Pikachu starts with 10 "LƯỢT ĐỔI"!
+      durationSeconds: 300,
+      timeRemaining: 300,
+      finished: false,
+      won: false,
+    });
+  };
+
+  // Board Cell Click Handler
+  const handleCellClick = (pt: Point) => {
+    // 1. Offline Classic Mode
+    if (offlineGame) {
+      if (offlineGame.finished) return;
+      const tile = offlineGame.board[pt.r]?.[pt.c] ?? 0;
+      if (tile <= 0) return;
+
+      if (!selectedCell) {
+        sfx.select();
+        setSelectedCell(pt);
+        return;
+      }
+
+      if (selectedCell.r === pt.r && selectedCell.c === pt.c) {
+        setSelectedCell(null);
+        return;
+      }
+
+      const path = findPath(offlineGame.board, selectedCell, pt);
+      if (!path) {
+        sfx.error();
+        const prev = selectedCell;
+        setSelectedCell(null);
+        setRejectedPair({ p1: prev, p2: pt });
+        setTimeout(() => setRejectedPair(null), 240);
+        return;
+      }
+
+      const nextBoard = cloneBoard(offlineGame.board);
+      nextBoard[selectedCell.r][selectedCell.c] = 0;
+      nextBoard[pt.r][pt.c] = 0;
+
+      const now = Date.now();
+      const nextCombo =
+        offlineGame.lastMatchAt > 0 && now - offlineGame.lastMatchAt <= 4000
+          ? Math.min(offlineGame.combo + 1, 10)
+          : 1;
+      const pts = 10 + (nextCombo - 1) * 5;
+
+      sfx.match(nextCombo);
+      spawnLightning(path, true, pts, nextCombo);
+      setSelectedCell(null);
+      setHintPair(null);
+
+      const shuffled = ensurePlayableBoard(nextBoard);
+      if (shuffled) {
+        sfx.shuffle();
+        showToast("Hết nước đi! Đã tự động đổi vị trí các ô còn lại.");
+      }
+
+      const rem = countRemainingTiles(nextBoard);
+      if (rem === 0) {
+        sfx.victory();
+      }
+
+      setOfflineGame({
+        ...offlineGame,
+        board: nextBoard,
+        score: offlineGame.score + pts,
+        combo: nextCombo,
+        maxCombo: Math.max(offlineGame.maxCombo, nextCombo),
+        pairsMatched: offlineGame.pairsMatched + 1,
+        lastMatchAt: now,
+        shufflesLeft: shuffled
+          ? Math.max(0, offlineGame.shufflesLeft - 1)
+          : offlineGame.shufflesLeft,
+        finished: rem === 0,
+        won: rem === 0,
+      });
+      return;
+    }
+
+    // 2. Online 1v1 Mode
+    if (!room || room.status !== "playing" || !socketRef.current) return;
+    const tile = room.myBoard[pt.r]?.[pt.c] ?? 0;
+    if (tile <= 0) return;
+
+    if (!selectedCell) {
+      sfx.select();
+      setSelectedCell(pt);
+      return;
+    }
+
+    if (selectedCell.r === pt.r && selectedCell.c === pt.c) {
+      setSelectedCell(null);
+      return;
+    }
+
+    const id1 = room.myBoard[selectedCell.r]?.[selectedCell.c] ?? 0;
+    const id2 = room.myBoard[pt.r]?.[pt.c] ?? 0;
+    if (id1 !== id2) {
+      sfx.error();
+      const prev = selectedCell;
+      setSelectedCell(null);
+      setRejectedPair({ p1: prev, p2: pt });
+      setTimeout(() => setRejectedPair(null), 240);
+      return;
+    }
+
+    socketRef.current.emit("try_match", {
+      token: playerToken,
+      p1: selectedCell,
+      p2: pt,
+    });
+    setSelectedCell(null);
+  };
+
+  const copyRoomCode = async (code: string) => {
+    await navigator.clipboard.writeText(code);
+    setCopiedType("code");
+    setTimeout(() => setCopiedType(null), 1800);
+  };
+
+  const copyInviteLink = async (code: string) => {
+    const url = `${window.location.origin}${window.location.pathname}?room=${code}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedType("link");
+    setTimeout(() => setCopiedType(null), 1800);
+  };
+
+  const handleLeaveOnlineRoom = () => {
+    socketRef.current?.emit("leave_room", { token: playerToken });
+    setRoom(null);
+    setSelectedCell(null);
+    setHintPair(null);
+    if (window.location.search.includes("room=")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  };
+
+  const me = useMemo(
+    () => room?.players.find((p) => p.token === playerToken) ?? null,
+    [room, playerToken]
+  );
+  const opponent = useMemo(
+    () => room?.players.find((p) => p.token !== playerToken) ?? null,
+    [room, playerToken]
+  );
+
+  const getWinReasonText = (reason: string | null) => {
+    switch (reason) {
+      case "cleared_first":
+        return "Xóa sạch bảng trước đối thủ (+500 điểm thưởng)!";
+      case "board_cleared":
+        return "Đã ăn hết toàn bộ cặp hình trên bảng chung!";
+      case "timeout":
+        return "Hết thời gian thi đấu!";
+      case "opponent_disconnected":
+        return "Đối thủ mất kết nối quá 15 giây.";
+      case "opponent_left":
+        return "Đối thủ đã rời khỏi bàn đấu.";
+      default:
+        return "Trận đấu kết thúc.";
+    }
+  };
+
+  return (
+    <div className="min-h-screen classic-wood-bg text-amber-100 flex flex-col justify-center relative overflow-x-hidden">
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed top-4 right-4 z-50 max-w-sm bg-[#2b1102]/95 border-2 border-[#d49b35] text-[#ffd966] px-4 py-2.5 rounded-xl shadow-2xl text-sm font-bold">
+          {toast}
+        </div>
+      )}
+
+      {/* ========================================================================
+          1. CLASSIC GAME SCREEN (OFFLINE CLASSIC OR ONLINE 1v1 PLAYING/FINISHED)
+      ======================================================================== */}
+      {offlineGame || (room && room.status !== "waiting") ? (
+        <div className="max-w-[1720px] w-full mx-auto px-1.5 sm:px-3 py-1 sm:py-2 flex flex-col">
+          {/* Opponent disconnect banner in Online 1v1 */}
+          {room && opponentGraceSeconds !== null && room.status === "playing" && (
+            <div className="mb-2 bg-red-950/80 border border-red-500/50 text-amber-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2">
+              <WifiOff className="w-4 h-4 text-red-400 animate-pulse" />
+              <span>
+                Đối thủ mất mạng! Chờ kết nối lại trong{" "}
+                <strong>{opponentGraceSeconds}s</strong>...
+              </span>
+            </div>
+          )}
+
+          {/* Classic 3-Column Layout: [Left Stats Column] + [Center 9x16 Board] + [Right Vertical Time Bar] */}
+          <div className="flex flex-col lg:flex-row items-center lg:items-stretch justify-center gap-1.5 sm:gap-3">
+            {/* LEFT SIDEBAR: Classic Logo + BÀN / LƯỢT ĐỔI / ĐIỂM (+ ĐỐI THỦ in 1v1) */}
+            <aside className="w-full lg:w-36 xl:w-40 shrink-0 flex lg:flex-col items-center justify-between lg:justify-center gap-2 lg:gap-4 px-1">
+              <ClassicLogo className="w-24 sm:w-36 lg:w-36 xl:w-40 shrink-0" />
+
+              <div className="flex lg:flex-col items-center justify-around flex-1 w-full gap-3 lg:gap-5 text-center select-none">
+                {/* STAT 1: BÀN (Offline) or PHÒNG / CHẾ ĐỘ (Online 1v1) */}
+                <div>
+                  <div className="text-sm sm:text-lg lg:text-xl font-extrabold uppercase tracking-wider text-[#b88635] drop-shadow">
+                    {offlineGame ? "BÀN" : "BÀN 1v1"}
+                  </div>
+                  <div className="font-arcade text-2xl sm:text-4xl lg:text-5xl font-bold text-[#ffd000] drop-shadow-[0_3px_4px_rgba(0,0,0,0.85)] leading-tight">
+                    {offlineGame ? offlineGame.level : room?.mode === "shared" ? "1" : "2"}
+                  </div>
+                  {room && (
+                    <div className="text-[11px] font-bold text-[#d4a048]">
+                      {room.mode === "shared" ? "Chung 1 bảng" : "Đua 2 bảng"}
+                    </div>
+                  )}
+                </div>
+
+                {/* STAT 2: LƯỢT ĐỔI */}
+                <div>
+                  <div className="text-sm sm:text-lg lg:text-xl font-extrabold uppercase tracking-wider text-[#b88635] drop-shadow">
+                    LƯỢT ĐỔI
+                  </div>
+                  <div className="font-arcade text-2xl sm:text-4xl lg:text-5xl font-bold text-[#ffd000] drop-shadow-[0_3px_4px_rgba(0,0,0,0.85)] leading-tight">
+                    {offlineGame
+                      ? offlineGame.shufflesLeft
+                      : room?.mode === "shared"
+                      ? "∞"
+                      : me?.shufflesLeft ?? 0}
+                  </div>
+                </div>
+
+                {/* STAT 3: ĐIỂM CỦA BẠN */}
+                <div>
+                  <div className="text-sm sm:text-lg lg:text-xl font-extrabold uppercase tracking-wider text-[#b88635] drop-shadow">
+                    ĐIỂM
+                  </div>
+                  <div className="font-arcade text-2xl sm:text-4xl lg:text-5xl font-bold text-[#ffd000] drop-shadow-[0_3px_4px_rgba(0,0,0,0.85)] leading-tight">
+                    {offlineGame ? offlineGame.score : me?.score ?? 0}
+                  </div>
+                  {((offlineGame && offlineGame.combo >= 2) ||
+                    (me && me.combo >= 2)) && (
+                    <div className="text-xs font-black text-lime-400">
+                      Combo x{offlineGame ? offlineGame.combo : me?.combo}
+                    </div>
+                  )}
+                </div>
+
+                {/* STAT 4 (Online 1v1 Only): ĐỐI THỦ */}
+                {room && opponent && (
+                  <div className="w-full pt-1 lg:border-t lg:border-[#5c3110]/70 space-y-1.5">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-sky-300 truncate">
+                      ĐỐI THỦ: {opponent.name}
+                    </div>
+                    <div className="font-arcade text-xl sm:text-3xl font-bold text-sky-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] leading-none">
+                      {opponent.score}
+                    </div>
+                    {room.mode === "dual" && (
+                      <div className="hidden lg:block pt-1">
+                        <OpponentMiniBoard
+                          mask={room.opponentOccupiedMask}
+                          rows={room.rows}
+                          cols={room.cols}
+                          opponentName={opponent.name}
+                          completionPercent={opponent.completionPercent}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </aside>
+
+            {/* CENTER + RIGHT TIME BAR */}
+            <div className="flex-1 w-full flex items-stretch justify-center gap-1 sm:gap-2">
+              <div className="flex-1 max-w-[min(1380px,calc((100vh-54px)*1.40))] flex flex-col justify-center">
+                <PikachuBoard
+                  board={offlineGame ? offlineGame.board : room!.myBoard}
+                  selected={selectedCell}
+                  hintPair={hintPair}
+                  rejectedPair={rejectedPair}
+                  lightnings={lightnings}
+                  shaking={boardShaking}
+                  disabled={
+                    offlineGame
+                      ? offlineGame.finished
+                      : room?.status !== "playing"
+                  }
+                  onCellClick={handleCellClick}
+                />
+              </div>
+
+              {/* Iconic Classic Vertical Green-Yellow-Red Time Bar */}
+              <ClassicVerticalTimeBar
+                timeRemaining={
+                  offlineGame ? offlineGame.timeRemaining : room!.timeRemaining
+                }
+                durationSeconds={
+                  offlineGame
+                    ? offlineGame.durationSeconds
+                    : room!.durationSeconds
+                }
+              />
+            </div>
+          </div>
+
+          {/* CLASSIC BOTTOM ACTION BAR (Matches screenshot: Tắt âm thanh | Đổi vị trí | Gợi ý | Chơi lại / Thoát) */}
+          <div className="mt-0.5 flex flex-wrap items-center justify-center gap-5 sm:gap-9 py-1 select-none">
+            {/* 1. Sound Toggle */}
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="group flex items-center gap-2 text-[#d9a441] hover:text-[#ffd000] font-bold text-sm sm:text-base transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:scale-110 transition">
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-red-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </span>
+              <span>{muted ? "Bật âm thanh" : "Tắt âm thanh"}</span>
+            </button>
+
+            {/* 2. Shuffle ("Đổi vị trí") */}
+            <button
+              type="button"
+              disabled={
+                offlineGame
+                  ? offlineGame.shufflesLeft <= 0 || offlineGame.finished
+                  : room?.status !== "playing" ||
+                    room.mode === "shared" ||
+                    (me?.shufflesLeft ?? 0) <= 0
+              }
+              onClick={() => {
+                if (offlineGame) {
+                  if (offlineGame.shufflesLeft <= 0) return;
+                  const next = cloneBoard(offlineGame.board);
+                  shuffleBoardInPlace(next);
+                  sfx.shuffle();
+                  setSelectedCell(null);
+                  setOfflineGame({
+                    ...offlineGame,
+                    board: next,
+                    shufflesLeft: offlineGame.shufflesLeft - 1,
+                  });
+                } else if (room) {
+                  socketRef.current?.emit("request_shuffle", {
+                    token: playerToken,
+                  });
+                }
+              }}
+              title={
+                room?.mode === "shared"
+                  ? "Chế độ Chung 1 bảng tự động đổi vị trí khi hết nước đi"
+                  : "Đổi vị trí các ô còn lại"
+              }
+              className="group flex items-center gap-2 text-[#d9a441] hover:text-[#ffd000] disabled:opacity-40 font-bold text-sm sm:text-base transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:rotate-180 transition duration-300">
+                <RefreshCw className="w-4 h-4" />
+              </span>
+              <span>Đổi vị trí</span>
+            </button>
+
+            {/* 3. Hint ("Gợi ý") */}
+            <button
+              type="button"
+              disabled={
+                offlineGame
+                  ? offlineGame.hintsLeft <= 0 || offlineGame.finished
+                  : room?.status !== "playing" || (me?.hintsLeft ?? 0) <= 0
+              }
+              onClick={() => {
+                if (offlineGame) {
+                  if (offlineGame.hintsLeft <= 0) return;
+                  const found = findAnyValidPair(offlineGame.board);
+                  if (found) {
+                    sfx.select();
+                    setHintPair({ p1: found.p1, p2: found.p2 });
+                    setTimeout(() => setHintPair(null), 2600);
+                    setOfflineGame({
+                      ...offlineGame,
+                      hintsLeft: offlineGame.hintsLeft - 1,
+                    });
+                  }
+                } else if (room) {
+                  socketRef.current?.emit("request_hint", {
+                    token: playerToken,
+                  });
+                }
+              }}
+              className="group flex items-center gap-2 text-[#d9a441] hover:text-[#ffd000] disabled:opacity-40 font-bold text-sm sm:text-base transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:scale-110 transition">
+                <Lightbulb className="w-4 h-4" />
+              </span>
+              <span>
+                Gợi ý (
+                {offlineGame ? offlineGame.hintsLeft : me?.hintsLeft ?? 0})
+              </span>
+            </button>
+
+            {/* 4. Replay (Offline) */}
+            {offlineGame && (
+              <button
+                type="button"
+                onClick={() => startOfflineClassic(1, 0)}
+                className="group flex items-center gap-2 text-[#d9a441] hover:text-[#ffd000] font-bold text-sm sm:text-base transition cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:scale-110 transition">
+                  <RotateCcw className="w-4 h-4" />
+                </span>
+                <span>Chơi lại</span>
+              </button>
+            )}
+
+            {/* 5. Back to Lobby ("Về sảnh") */}
+            <button
+              type="button"
+              onClick={() => {
+                if (offlineGame) {
+                  setOfflineGame(null);
+                } else {
+                  handleLeaveOnlineRoom();
+                }
+              }}
+              className="group flex items-center gap-2 text-[#d9a441] hover:text-red-400 font-bold text-sm sm:text-base transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:text-red-400 transition">
+                <LogOut className="w-4 h-4" />
+              </span>
+              <span>Về sảnh 1v1</span>
+            </button>
+          </div>
+
+          {/* 3-2-1 Countdown Overlay (Online 1v1) */}
+          {room && room.status === "countdown" && (
+            <div className="fixed inset-0 z-50 bg-[#1a0901]/80 backdrop-blur-sm flex flex-col items-center justify-center">
+              <ClassicLogo className="w-48 mb-3" />
+              <span className="text-xs uppercase tracking-widest text-[#ffd000] font-bold mb-2">
+                {room.mode === "shared"
+                  ? "Solo 1v1: Chung 1 Bảng Tranh Giành"
+                  : "Solo 1v1: 2 Bảng Đua Tốc Độ"}
+              </span>
+              <div className="font-arcade text-8xl font-bold text-[#ffd000] drop-shadow-[0_0_25px_rgba(255,208,0,0.65)] animate-bounce">
+                {room.countdownRemaining}
+              </div>
+            </div>
+          )}
+
+          {/* Offline Classic Victory / Timeout Modal */}
+          {offlineGame && offlineGame.finished && (
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-[#2b1102] border-2 border-[#c7953b] rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+                <ClassicLogo className="w-40 mx-auto" />
+                <h2 className="text-2xl font-black text-[#ffd000]">
+                  {offlineGame.won
+                    ? `HOÀN THÀNH BÀN ${offlineGame.level}!`
+                    : "HẾT THỜI GIAN!"}
+                </h2>
+                <p className="text-amber-200 text-sm">
+                  Điểm số:{" "}
+                  <strong className="font-arcade text-2xl text-[#ffd000]">
+                    {offlineGame.score}
+                  </strong>
+                </p>
+                <div className="flex gap-3 pt-2">
+                  {offlineGame.won ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        startOfflineClassic(
+                          offlineGame.level + 1,
+                          offlineGame.score
+                        )
+                      }
+                      className="flex-1 py-2.5 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black cursor-pointer"
+                    >
+                      Qua Bàn {offlineGame.level + 1}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startOfflineClassic(1, 0)}
+                      className="flex-1 py-2.5 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black cursor-pointer"
+                    >
+                      Chơi lại từ đầu
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOfflineGame(null)}
+                    className="flex-1 py-2.5 rounded-xl bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-amber-100 font-bold cursor-pointer"
+                  >
+                    Về Sảnh 1v1
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Online 1v1 Game Over Modal */}
+          {room && room.status === "finished" && (
+            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-[#2b1102] border-2 border-[#c7953b] rounded-3xl max-w-md w-full p-6 text-center space-y-5 shadow-2xl">
+                <div className="w-16 h-16 mx-auto rounded-2xl bg-[#ffd000]/15 border border-[#ffd000]/50 flex items-center justify-center text-[#ffd000]">
+                  <Trophy className="w-9 h-9" />
+                </div>
+
+                <div>
+                  <h2 className="text-3xl font-black text-[#ffd000]">
+                    {room.winnerToken === playerToken
+                      ? "CHIẾN THẮNG!"
+                      : room.winnerToken === "draw"
+                      ? "HÒA NHAU!"
+                      : "THẤT BẠI!"}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#d4a048] mt-1">
+                    {getWinReasonText(room.winReason)}
+                  </p>
+                </div>
+
+                <div className="bg-[#1b0901] border border-[#5c3110] rounded-2xl p-3.5 space-y-2.5 text-sm">
+                  {room.players.map((p) => {
+                    const isWinner = room.winnerToken === p.token;
+                    return (
+                      <div
+                        key={p.token}
+                        className={`flex items-center justify-between p-2.5 rounded-xl ${
+                          isWinner
+                            ? "bg-[#ffd000]/15 border border-[#ffd000]/45"
+                            : "bg-[#2b1102]/70"
+                        }`}
+                      >
+                        <div className="text-left">
+                          <div className="font-bold text-amber-100 flex items-center gap-1.5">
+                            {isWinner && (
+                              <Crown className="w-4 h-4 text-[#ffd000]" />
+                            )}
+                            <span>
+                              {p.name} {p.token === playerToken && "(Bạn)"}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#b88635]">
+                            Đã ăn {p.pairsMatched} cặp • Max Combo x{p.maxCombo}
+                          </div>
+                        </div>
+                        <div className="font-arcade text-2xl font-bold text-[#ffd000]">
+                          {p.score}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex gap-3">
+                  {room.players.length === 2 && (
+                    <button
+                      type="button"
+                      disabled={me?.ready}
+                      onClick={() =>
+                        socketRef.current?.emit("request_rematch", {
+                          token: playerToken,
+                        })
+                      }
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-50 text-[#2b1102] font-black text-sm flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      {me?.ready
+                        ? "Đang chờ đối thủ..."
+                        : opponent?.ready
+                        ? "Đồng ý Đấu Lại!"
+                        : "Đấu Lại"}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleLeaveOnlineRoom}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-amber-100 font-bold text-sm cursor-pointer transition"
+                  >
+                    Về Sảnh
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : room && room.status === "waiting" ? (
+        /* ========================================================================
+            2. PRIVATE ROOM WAITING LOBBY (CLASSIC VINTAGE THEME)
+        ======================================================================== */
+        <div className="max-w-2xl mx-auto w-full px-4 py-6">
+          <div className="bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#5c3110] pb-5">
+              <div className="flex items-center gap-4">
+                <ClassicLogo className="w-32" />
+                <div>
+                  <span className="text-xs uppercase tracking-wider font-bold text-[#c7953b]">
+                    Mã Phòng Đấu Bạn Bè
+                  </span>
+                  <div className="font-arcade text-3xl sm:text-4xl font-bold tracking-widest text-[#ffd000]">
+                    {room.roomId}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyRoomCode(room.roomId)}
+                  className="px-3 py-1.5 rounded-lg bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-xs font-bold text-amber-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedType === "code" ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-lime-400" /> Đã chép mã
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" /> Chép mã
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyInviteLink(room.roomId)}
+                  className="px-3 py-1.5 rounded-lg bg-[#ffd000]/20 hover:bg-[#ffd000]/30 border border-[#ffd000]/50 text-[#ffd000] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedType === "link" ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-lime-400" /> Đã chép link
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3.5 h-3.5" /> Link mời
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLeaveOnlineRoom}
+                  className="p-2 rounded-lg bg-[#472006] hover:bg-red-900/60 border border-[#8c5219] text-amber-200 cursor-pointer"
+                  title="Rời phòng"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Mode Switcher */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={room.hostToken !== playerToken}
+                onClick={() =>
+                  socketRef.current?.emit("set_room_mode", {
+                    token: playerToken,
+                    mode: "shared",
+                  })
+                }
+                className={`p-3.5 rounded-xl border-2 text-left transition ${
+                  room.mode === "shared"
+                    ? "border-[#ffd000] bg-[#ffd000]/15 text-white"
+                    : "border-[#5c3110] bg-[#1a0901]/70 text-[#b88635]"
+                } ${
+                  room.hostToken === playerToken
+                    ? "cursor-pointer"
+                    : "opacity-85 cursor-default"
+                }`}
+              >
+                <div className="font-extrabold text-sm text-[#ffd000]">
+                  Chung 1 Bảng (Tranh giành)
+                </div>
+                <div className="text-xs text-amber-200/75 mt-0.5">
+                  2 người ăn trực tiếp trên cùng 1 bảng Pikachu cổ điển
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={room.hostToken !== playerToken}
+                onClick={() =>
+                  socketRef.current?.emit("set_room_mode", {
+                    token: playerToken,
+                    mode: "dual",
+                  })
+                }
+                className={`p-3.5 rounded-xl border-2 text-left transition ${
+                  room.mode === "dual"
+                    ? "border-[#ffd000] bg-[#ffd000]/15 text-white"
+                    : "border-[#5c3110] bg-[#1a0901]/70 text-[#b88635]"
+                } ${
+                  room.hostToken === playerToken
+                    ? "cursor-pointer"
+                    : "opacity-85 cursor-default"
+                }`}
+              >
+                <div className="font-extrabold text-sm text-[#ffd000]">
+                  2 Bảng Giống Nhau (Đua tốc độ)
+                </div>
+                <div className="text-xs text-amber-200/75 mt-0.5">
+                  Mỗi người 1 bảng giống hệt nhau, ai xóa sạch trước thắng
+                </div>
+              </button>
+            </div>
+
+            {/* 2 Player Slots */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {[1, 2].map((seatNum) => {
+                const p = room.players.find((pl) => pl.seat === seatNum);
+                const isHost = p && p.token === room.hostToken;
+                const isMeSlot = p && p.token === playerToken;
+
+                return (
+                  <div
+                    key={seatNum}
+                    className={`p-4 rounded-2xl border-2 flex items-center justify-between ${
+                      p
+                        ? isMeSlot
+                          ? "bg-[#ffd000]/10 border-[#ffd000]/60"
+                          : "bg-[#1a0901]/85 border-[#8c5219]"
+                        : "bg-[#1a0901]/40 border-dashed border-[#5c3110]"
+                    }`}
+                  >
+                    {p ? (
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          {isHost && (
+                            <Crown className="w-4 h-4 text-[#ffd000]" />
+                          )}
+                          <span className="font-extrabold text-amber-100">
+                            {p.name} {isMeSlot && "(Bạn)"}
+                          </span>
+                        </div>
+                        <span
+                          className={`inline-block text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                            p.ready
+                              ? "bg-lime-500/20 text-lime-300 border border-lime-500/40"
+                              : "bg-[#3b1a04] text-[#b88635]"
+                          }`}
+                        >
+                          {p.ready ? "Đã sẵn sàng" : "Chưa sẵn sàng"}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-[#b88635] text-sm py-2 flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Đang chờ bạn bè nhập mã...
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {room.hostToken === playerToken ? (
+              <button
+                type="button"
+                disabled={room.players.length < 2}
+                onClick={() =>
+                  socketRef.current?.emit("start_game", {
+                    token: playerToken,
+                  })
+                }
+                className="w-full py-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-40 text-[#2b1102] font-black text-base shadow-lg cursor-pointer transition"
+              >
+                {room.players.length < 2
+                  ? "Gửi mã phòng cho bạn bè để bắt đầu..."
+                  : "BẮT ĐẦU BÀN ĐẤU!"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  socketRef.current?.emit("toggle_ready", {
+                    token: playerToken,
+                  })
+                }
+                className={`w-full py-3 rounded-xl font-black text-base cursor-pointer transition ${
+                  me?.ready
+                    ? "bg-[#472006] text-amber-200 border border-[#8c5219]"
+                    : "bg-lime-400 hover:bg-lime-300 text-[#1a0901] shadow-lg"
+                }`}
+              >
+                {me?.ready ? "Hủy Sẵn Sàng" : "SẴN SÀNG!"}
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* ========================================================================
+            3. HOME LOBBY (CLASSIC PIKACHU 2003 THEME + 1v1 ONLINE & CLASSIC SOLO)
+        ======================================================================== */
+        <div className="max-w-4xl mx-auto w-full px-4 py-6 space-y-5">
+          {/* Header Row with Classic Logo + Server Pill */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <ClassicLogo className="w-40 sm:w-48" />
+              <div className="hidden sm:block">
+                <div className="text-[#ffd000] font-black text-lg sm:text-xl tracking-wide">
+                  PHIÊN BẢN CỔ ĐIỂN 2003 & ĐẤU 1v1 ONLINE
+                </div>
+                <div className="text-xs text-[#c7953b] font-semibold">
+                  Giữ nguyên chất Pikachu huyền thoại • Đấu thời gian thực cùng bạn bè
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
+                  isConnected
+                    ? "bg-lime-500/15 border-lime-500/40 text-lime-300"
+                    : "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                }`}
+              >
+                {isConnected ? (
+                  <>
+                    <Wifi className="w-3.5 h-3.5" />
+                    <span>Server Online</span>
+                  </>
+                ) : (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>
+                      {isWakingServer ? "Đang đánh thức Server..." : "Đang kết nối..."}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="p-2 rounded-full bg-[#3b1a04] border border-[#8c5219] text-[#ffd000] hover:bg-[#4f2407] cursor-pointer"
+                title={muted ? "Bật âm thanh" : "Tắt âm thanh"}
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-red-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Instant Classic Single-Player Banner */}
+          <div className="bg-gradient-to-r from-[#4a2104] via-[#381703] to-[#4a2104] border-2 border-[#d49b35] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xl">
+            <div className="text-center sm:text-left">
+              <div className="text-base sm:text-lg font-black text-[#ffd000]">
+                CHƠI PIKACHU CỔ ĐIỂN (1 NGƯỜI - OFFLINE)
+              </div>
+              <p className="text-xs sm:text-sm text-amber-200/85">
+                Vào ngay giao diện Bàn 1 • 10 Lượt đổi • Thanh thời gian cổ điển không cần chờ mạng!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => startOfflineClassic(1, 0)}
+              className="px-6 py-3 rounded-xl bg-[#ffd000] hover:bg-amber-300 text-[#2b1102] font-black text-sm sm:text-base shadow-[0_4px_0_#9e621e] active:translate-y-0.5 transition flex items-center gap-2 shrink-0 cursor-pointer"
+            >
+              <Play className="w-5 h-5 fill-[#2b1102]" />
+              CHƠI NGAY BÀN 1
+            </button>
+          </div>
+
+          {/* 1v1 Online Arena Box */}
+          <div className="bg-[#240e02]/90 border-2 border-[#7c4514] rounded-3xl p-5 sm:p-7 shadow-2xl space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#4f2808] pb-4">
+              <div>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#c7953b] flex items-center gap-1.5">
+                  <Swords className="w-3.5 h-3.5 text-[#ffd000]" /> Chế độ Đối Kháng Trực Tuyến
+                </span>
+                <h2 className="text-xl sm:text-2xl font-black text-[#ffd000]">
+                  Đấu Solo 1v1 Online
+                </h2>
+              </div>
+
+              <div className="w-full sm:w-64">
+                <label className="block text-xs font-bold text-[#c7953b] mb-1">
+                  Tên người chơi
+                </label>
+                <input
+                  type="text"
+                  maxLength={18}
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  placeholder="Nhập tên của bạn..."
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#140700] border border-[#7c4514] focus:border-[#ffd000] focus:outline-none text-sm font-bold text-amber-100"
+                />
+              </div>
+            </div>
+
+            {/* Mode Selector */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <button
+                type="button"
+                onClick={() => setSelectedMode("shared")}
+                className={`text-left p-4 rounded-2xl border-2 transition cursor-pointer ${
+                  selectedMode === "shared"
+                    ? "border-[#ffd000] bg-[#421c04]/90 shadow-lg"
+                    : "border-[#4f2808] bg-[#160800]/75 hover:border-[#7c4514]"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-black uppercase text-[#ffd000]">
+                    Thể thức 1 • Tranh giành
+                  </span>
+                  {selectedMode === "shared" && (
+                    <Check className="w-4 h-4 text-[#ffd000] stroke-[3]" />
+                  )}
+                </div>
+                <div className="text-base font-black text-white">
+                  Chung 1 Bảng Pikachu
+                </div>
+                <p className="text-xs text-amber-200/75 mt-1">
+                  2 người nhìn chung 1 bảng. Ai nối cặp nhanh hơn sẽ ăn điểm và cặp đó biến mất ngay trên màn hình đối thủ!
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedMode("dual")}
+                className={`text-left p-4 rounded-2xl border-2 transition cursor-pointer ${
+                  selectedMode === "dual"
+                    ? "border-[#ffd000] bg-[#421c04]/90 shadow-lg"
+                    : "border-[#4f2808] bg-[#160800]/75 hover:border-[#7c4514]"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-black uppercase text-lime-400">
+                    Thể thức 2 • Đua tốc độ
+                  </span>
+                  {selectedMode === "dual" && (
+                    <Check className="w-4 h-4 text-[#ffd000] stroke-[3]" />
+                  )}
+                </div>
+                <div className="text-base font-black text-white">
+                  2 Bảng Giống Hệt Nhau
+                </div>
+                <p className="text-xs text-amber-200/75 mt-1">
+                  Mỗi người 1 bảng ma trận giống nhau kèm radar mini. Ai xóa sạch bảng trước hoặc điểm cao hơn sẽ thắng!
+                </p>
+              </button>
+            </div>
+
+            {/* Private Room & Quick Match */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Private Room */}
+              <div className="bg-[#170801] border border-[#5c3110] rounded-2xl p-4 space-y-3.5">
+                <div className="flex items-center gap-2 font-extrabold text-[#ffd000] text-sm">
+                  <Users className="w-4 h-4" />
+                  <span>Tạo Phòng Riêng Đấu Bạn Bè</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCreatePrivateRoom}
+                  disabled={!isConnected}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#ffd000] hover:bg-amber-300 disabled:opacity-40 text-[#2b1102] font-black text-sm cursor-pointer transition"
+                >
+                  Tạo Phòng & Lấy Mã 6 Ký Tự
+                </button>
+
+                <form onSubmit={handleJoinPrivateRoom} className="flex gap-2">
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={joinCodeInput}
+                    onChange={(e) =>
+                      setJoinCodeInput(e.target.value.toUpperCase())
+                    }
+                    placeholder="NHẬP MÃ PHÒNG"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[#260f02] border border-[#7c4514] focus:border-[#ffd000] focus:outline-none font-arcade font-bold uppercase tracking-widest text-center text-sm text-[#ffd000]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!isConnected}
+                    className="px-4 py-2 rounded-xl bg-[#472006] hover:bg-[#5c2a09] disabled:opacity-40 border border-[#8c5219] font-extrabold text-sm text-amber-100 cursor-pointer transition"
+                  >
+                    Vào
+                  </button>
+                </form>
+              </div>
+
+              {/* Quick Match */}
+              <div className="bg-[#170801] border border-[#5c3110] rounded-2xl p-4 flex flex-col justify-between space-y-3.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 font-extrabold text-lime-400 text-sm">
+                    <Zap className="w-4 h-4" />
+                    <span>Ghép Trận Ngẫu Nhiên 1v1</span>
+                  </div>
+                  <p className="text-xs text-amber-200/75 leading-relaxed">
+                    Tự động ghép đối thủ đang tìm cùng thể thức{" "}
+                    <strong className="text-[#ffd000]">
+                      {selectedMode === "shared"
+                        ? "Chung 1 Bảng"
+                        : "2 Bảng Đua Tốc Độ"}
+                    </strong>
+                    . Mở 2 tab trình duyệt để tự test đấu ngay!
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleQuickMatch}
+                  disabled={!isConnected}
+                  className={`w-full py-2.5 px-4 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition ${
+                    searchingMode
+                      ? "bg-red-900/50 border border-red-400 text-red-200"
+                      : "bg-lime-500 hover:bg-lime-400 text-[#170801] disabled:opacity-40"
+                  }`}
+                >
+                  {searchingMode ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Đang tìm đối thủ... (Bấm để hủy)
+                    </>
+                  ) : (
+                    <>
+                      <Swords className="w-4 h-4" />
+                      Tìm Đối Thủ Ngay
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;

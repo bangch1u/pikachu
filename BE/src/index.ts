@@ -1,0 +1,161 @@
+import cors from "cors";
+import dotenv from "dotenv";
+import express from "express";
+import http from "http";
+import { Server } from "socket.io";
+import { Point } from "./engine/pikachu";
+import { RoomManager } from "./game/roomManager";
+import { GameMode } from "./game/types";
+
+dotenv.config();
+
+const PORT = Number(process.env.PORT || 4000);
+const rawOrigins = process.env.FRONTEND_URL || "*";
+const allowedOrigins =
+  rawOrigins.trim() === "*"
+    ? "*"
+    : rawOrigins
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean);
+
+const app = express();
+app.use(
+  cors({
+    origin: allowedOrigins,
+    methods: ["GET", "POST"],
+  })
+);
+app.use(express.json());
+
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: allowedOrigins,
+    methods: ["GET", "POST"],
+  },
+  pingInterval: 10000,
+  pingTimeout: 10000,
+});
+
+const roomManager = new RoomManager(io);
+
+app.get("/", (_req, res) => {
+  res.json({
+    service: "Pikachu 1v1 Online Backend",
+    status: "ok",
+    stats: roomManager.getStats(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get("/health", (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    uptime: Math.round(process.uptime()),
+    ...roomManager.getStats(),
+  });
+});
+
+io.on("connection", (socket) => {
+  socket.on(
+    "register_session",
+    (payload: { token: string; name?: string }) => {
+      if (!payload?.token) return;
+      roomManager.registerSession(socket, payload.token, payload.name);
+    }
+  );
+
+  socket.on(
+    "create_room",
+    (payload: { token: string; name: string; mode: GameMode }) => {
+      if (!payload?.token) return;
+      roomManager.createPrivateRoom(
+        socket,
+        payload.token,
+        payload.name,
+        payload.mode
+      );
+    }
+  );
+
+  socket.on(
+    "join_room",
+    (payload: { token: string; name: string; roomId: string }) => {
+      if (!payload?.token) return;
+      roomManager.joinPrivateRoom(
+        socket,
+        payload.token,
+        payload.name,
+        payload.roomId
+      );
+    }
+  );
+
+  socket.on(
+    "set_room_mode",
+    (payload: { token: string; mode: GameMode }) => {
+      if (!payload?.token) return;
+      roomManager.setRoomMode(socket, payload.token, payload.mode);
+    }
+  );
+
+  socket.on("toggle_ready", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.toggleReady(socket, payload.token);
+  });
+
+  socket.on("start_game", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.hostStartGame(socket, payload.token);
+  });
+
+  socket.on(
+    "find_match",
+    (payload: { token: string; name: string; mode: GameMode }) => {
+      if (!payload?.token) return;
+      roomManager.findMatch(socket, payload.token, payload.name, payload.mode);
+    }
+  );
+
+  socket.on("cancel_find_match", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.cancelFindMatch(socket, payload.token);
+  });
+
+  socket.on(
+    "try_match",
+    (payload: { token: string; p1: Point; p2: Point }) => {
+      if (!payload?.token) return;
+      roomManager.tryMatch(socket, payload.token, payload.p1, payload.p2);
+    }
+  );
+
+  socket.on("request_hint", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.requestHint(socket, payload.token);
+  });
+
+  socket.on("request_shuffle", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.requestManualShuffle(socket, payload.token);
+  });
+
+  socket.on("request_rematch", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.requestRematch(socket, payload.token);
+  });
+
+  socket.on("leave_room", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.leaveCurrentRoom(socket, payload.token);
+  });
+
+  socket.on("disconnect", () => {
+    roomManager.handleDisconnect(socket);
+  });
+});
+
+httpServer.listen(PORT, () => {
+  console.log(`[Pikachu BE] Server listening on http://localhost:${PORT}`);
+});

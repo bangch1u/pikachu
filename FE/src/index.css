@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+body {
+  font-family: "Nunito", system-ui, -apple-system, sans-serif;
+}
+
+.font-arcade {
+  font-family: "Chakra Petch", monospace, sans-serif;
+}
+
+/* Classic 2003 Pikachu rusty amber-brown textured background */
+.classic-wood-bg {
+  background-color: #2b1102;
+  background-image:
+    radial-gradient(circle at 16% 24%, rgba(255, 183, 50, 0.16) 0%, transparent 28%),
+    radial-gradient(circle at 86% 68%, rgba(255, 150, 30, 0.18) 0%, transparent 32%),
+    radial-gradient(circle at 50% 45%, rgba(122, 53, 9, 0.55) 0%, rgba(36, 13, 2, 0.96) 78%),
+    repeating-linear-gradient(
+      125deg,
+      rgba(255, 196, 110, 0.025) 0px,
+      rgba(255, 196, 110, 0.025) 2px,
+      transparent 2px,
+      transparent 9px
+    );
+  min-height: 100vh;
+}
+
+/* Original 40x50 Kawai 2003 full-bleed tile frame + classic selection overlays */
+.pikachu-classic-tile {
+  background: #efd6b6;
+  border: 1px solid #15993e;
+  transition: filter 0.06s ease;
+}
+
+.pikachu-classic-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: background-color 0.08s ease, box-shadow 0.08s ease;
+}
+
+.pikachu-classic-tile:hover:not(:disabled)::after {
+  background-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 2px #0f5c27;
+}
+
+.pikachu-classic-tile-selected {
+  border-color: #dc2626 !important;
+  z-index: 10;
+}
+
+.pikachu-classic-tile-selected::after {
+  background-color: rgba(239, 68, 68, 0.26) !important;
+  box-shadow:
+    inset 0 0 0 2.5px #dc2626,
+    0 0 8px rgba(239, 68, 68, 0.65) !important;
+}
+
+.pikachu-classic-tile-hint {
+  border-color: #15803d !important;
+  animation: pulseHint 0.65s ease-in-out infinite alternate;
+  z-index: 10;
+}
+
+.pikachu-classic-tile-hint::after {
+  background-color: rgba(250, 204, 21, 0.32) !important;
+  box-shadow: inset 0 0 0 2.5px #16a34a !important;
+}
+
+.pikachu-classic-tile-reject {
+  border-color: #991b1b !important;
+  animation: tileReject 0.22s ease-in-out;
+  z-index: 10;
+}
+
+.pikachu-classic-tile-reject::after {
+  background-color: rgba(220, 38, 38, 0.42) !important;
+  box-shadow: inset 0 0 0 2.5px #991b1b !important;
+}
+
+@keyframes pulseHint {
+  from {
+    filter: brightness(1);
+  }
+  to {
+    filter: brightness(1.16);
+  }
+}
+
+@keyframes lightningFade {
+  0% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes floatUp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -10px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -32px) scale(0.95);
+  }
+}
+
+@keyframes boardShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(-3px, 2px, 0);
+  }
+  50% {
+    transform: translate3d(3px, -2px, 0);
+  }
+  75% {
+    transform: translate3d(-2px, -1px, 0);
+  }
+}
+
+@keyframes tileReject {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+.animate-lightning {
+  animation: lightningFade 0.38s ease-out forwards;
+}
+
+.animate-float-score {
+  animation: floatUp 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-board-shake {
+  animation: boardShake 0.26s ease-in-out;
+}
