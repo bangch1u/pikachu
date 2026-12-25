@@ -202,6 +202,7 @@ export class RoomManager {
   private sanitizeLevelOption(raw?: number): number {
     if (raw === undefined || raw === null || !Number.isFinite(raw)) return 0;
     const n = Math.round(raw);
+    if (n === -1) return -1; // -1 = Sequential 1 -> 9
     if (n <= 0) return 0; // 0 = Random (1..9)
     return clampLevel(n);
   }
@@ -253,6 +254,7 @@ export class RoomManager {
         seat: p.seat,
         ready: p.ready,
         connected: p.connected,
+        wins: p.wins,
         score: p.score,
         combo: p.combo,
         maxCombo: p.maxCombo,
@@ -325,6 +327,7 @@ export class RoomManager {
       seat,
       ready,
       connected: true,
+      wins: 0,
       score: 0,
       combo: 0,
       maxCombo: 0,
@@ -558,7 +561,11 @@ export class RoomManager {
     const emptyBoard = Array.from({ length: rows + 2 }, () => Array(cols + 2).fill(0));
     const levelOption = this.sanitizeLevelOption(rawLevelOption);
     const initialLevel =
-      levelOption === 0 ? this.pickRandomLevel() : clampLevel(levelOption);
+      levelOption === -1
+        ? 1
+        : levelOption === 0
+        ? this.pickRandomLevel()
+        : clampLevel(levelOption);
 
     const host = this.createFreshPlayer(token, socket.id, name, 1, true, totalTiles);
 
@@ -569,6 +576,7 @@ export class RoomManager {
       mode: mode === "dual" ? "dual" : "shared",
       levelOption,
       level: initialLevel,
+      matchesPlayed: 0,
       status: "waiting",
       rows,
       cols,
@@ -661,8 +669,14 @@ export class RoomManager {
     }
     const levelOption = this.sanitizeLevelOption(rawLevelOption);
     room.levelOption = levelOption;
-    room.level =
-      levelOption === 0 ? this.pickRandomLevel(room.level) : clampLevel(levelOption);
+    if (levelOption === -1) {
+      room.level = 1;
+      room.matchesPlayed = 0;
+    } else if (levelOption === 0) {
+      room.level = this.pickRandomLevel(room.level);
+    } else {
+      room.level = clampLevel(levelOption);
+    }
     this.emitRoomSnapshot(room);
   }
 
@@ -724,17 +738,14 @@ export class RoomManager {
       // Match found! Resolve level preference fairly between both players
       queue.shift();
       let resolvedOption = 0;
-      if (candidate.levelOption > 0 && levelOption > 0) {
-        resolvedOption =
-          candidate.levelOption === levelOption
-            ? levelOption
-            : Math.random() < 0.5
-            ? candidate.levelOption
-            : levelOption;
-      } else if (candidate.levelOption > 0) {
-        resolvedOption = candidate.levelOption;
-      } else if (levelOption > 0) {
+      if (candidate.levelOption === levelOption) {
         resolvedOption = levelOption;
+      } else if (candidate.levelOption !== 0 && levelOption !== 0) {
+        resolvedOption =
+          Math.random() < 0.5 ? candidate.levelOption : levelOption;
+      } else {
+        resolvedOption =
+          candidate.levelOption !== 0 ? candidate.levelOption : levelOption;
       }
 
       this.createMatchedRoom(
@@ -775,7 +786,11 @@ export class RoomManager {
     const totalTiles = rows * cols;
     const emptyBoard = Array.from({ length: rows + 2 }, () => Array(cols + 2).fill(0));
     const initialLevel =
-      levelOption === 0 ? this.pickRandomLevel() : clampLevel(levelOption);
+      levelOption === -1
+        ? 1
+        : levelOption === 0
+        ? this.pickRandomLevel()
+        : clampLevel(levelOption);
 
     const p1 = this.createFreshPlayer(
       p1Info.token,
@@ -801,6 +816,7 @@ export class RoomManager {
       mode,
       levelOption,
       level: initialLevel,
+      matchesPlayed: 0,
       status: "waiting",
       rows,
       cols,
@@ -829,7 +845,14 @@ export class RoomManager {
   }
 
   private prepareMatchBoards(room: RoomState, advanceNextLevel = false) {
-    if (advanceNextLevel) {
+    if (room.levelOption === -1) {
+      // Sequential 1 -> 9 progression
+      if (room.matchesPlayed === 0) {
+        room.level = 1;
+      } else if (advanceNextLevel) {
+        room.level = clampLevel((room.level % TOTAL_LEVELS) + 1);
+      }
+    } else if (advanceNextLevel) {
       room.level = clampLevel((room.level % TOTAL_LEVELS) + 1);
       if (room.levelOption > 0) {
         room.levelOption = room.level;
@@ -839,6 +862,7 @@ export class RoomManager {
     } else {
       room.level = clampLevel(room.levelOption);
     }
+    room.matchesPlayed += 1;
 
     const initialBoard = generateBoard(room.rows, room.cols, DEFAULT_POKEMON_TYPES);
     room.sharedBoard = cloneBoard(initialBoard);
@@ -1139,6 +1163,9 @@ export class RoomManager {
     room.pendingNextLevel = false;
     for (const p of room.players) {
       p.ready = false;
+      if (winnerToken && winnerToken !== "draw" && p.token === winnerToken) {
+        p.wins += 1;
+      }
     }
 
     this.emitRoomSnapshot(room);
