@@ -1,6 +1,8 @@
 import { Point } from "../engine/pikachu";
 
 export type GameMode = "shared" | "dual";
+export type PlayerSeat = 1 | 2 | 3 | 4;
+export type MaxPlayersOption = 2 | 4;
 
 export type RoomStatus = "waiting" | "countdown" | "playing" | "finished";
 
@@ -8,7 +10,7 @@ export interface PlayerState {
   token: string;
   socketId: string;
   name: string;
-  seat: 1 | 2;
+  seat: PlayerSeat;
   ready: boolean;
   connected: boolean;
   wins: number;
@@ -30,6 +32,7 @@ export interface RoomState {
   isPrivate: boolean;
   hostToken: string;
   mode: GameMode;
+  maxPlayers: MaxPlayersOption;
   /** -1 = Sequential 1..9, 0 = Random (1..9), 1..9 = Specific chosen level */
   levelOption: number;
   /** Active level (1..9) for the current/upcoming match */
@@ -42,7 +45,7 @@ export interface RoomState {
   durationSeconds: number;
   timeRemaining: number;
   countdownRemaining: number;
-  /** Used in 'shared' mode where both players compete on the same matrix */
+  /** Used in 'shared' mode where all players compete on the same matrix */
   sharedBoard: number[][];
   players: PlayerState[];
   winnerToken: string | "draw" | null;
@@ -55,7 +58,7 @@ export interface RoomState {
 export interface PublicPlayerInfo {
   token: string;
   name: string;
-  seat: 1 | 2;
+  seat: PlayerSeat;
   ready: boolean;
   connected: boolean;
   wins: number;
@@ -74,6 +77,7 @@ export interface ClientRoomSnapshot {
   isPrivate: boolean;
   hostToken: string;
   mode: GameMode;
+  maxPlayers: MaxPlayersOption;
   levelOption: number;
   level: number;
   status: RoomStatus;
@@ -93,7 +97,8 @@ export interface ClientRoomSnapshot {
 
 export interface MatchSuccessPayload {
   actorToken: string;
-  actorSeat: 1 | 2;
+  actorName: string;
+  actorSeat: PlayerSeat;
   p1: Point;
   p2: Point;
   pokemonId: number;
@@ -123,6 +128,8 @@ export interface RoomInvitePayload {
   fromName: string;
   roomId: string;
   mode: GameMode;
+  maxPlayers: MaxPlayersOption;
+  currentPlayers: number;
   levelOption: number;
   level: number;
   sentAt: number;

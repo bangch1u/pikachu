@@ -91,6 +91,7 @@ io.on("connection", (socket) => {
       targetToken: string;
       mode?: GameMode;
       levelOption?: number;
+      maxPlayers?: number;
     }) => {
       if (!payload?.token || !payload?.targetToken) return;
       roomManager.invitePlayer(
@@ -99,7 +100,8 @@ io.on("connection", (socket) => {
         payload.name,
         payload.targetToken,
         payload.mode,
-        payload.levelOption
+        payload.levelOption,
+        payload.maxPlayers
       );
     }
   );
@@ -119,6 +121,7 @@ io.on("connection", (socket) => {
       name: string;
       mode: GameMode;
       levelOption?: number;
+      maxPlayers?: number;
     }) => {
       if (!payload?.token) return;
       roomManager.createPrivateRoom(
@@ -126,7 +129,8 @@ io.on("connection", (socket) => {
         payload.token,
         payload.name,
         payload.mode,
-        payload.levelOption
+        payload.levelOption,
+        payload.maxPlayers
       );
     }
   );
@@ -149,6 +153,14 @@ io.on("connection", (socket) => {
     (payload: { token: string; mode: GameMode }) => {
       if (!payload?.token) return;
       roomManager.setRoomMode(socket, payload.token, payload.mode);
+    }
+  );
+
+  socket.on(
+    "set_room_max_players",
+    (payload: { token: string; maxPlayers: number }) => {
+      if (!payload?.token) return;
+      roomManager.setRoomMaxPlayers(socket, payload.token, payload.maxPlayers);
     }
   );
 
@@ -177,6 +189,7 @@ io.on("connection", (socket) => {
       name: string;
       mode: GameMode;
       levelOption?: number;
+      maxPlayers?: number;
     }) => {
       if (!payload?.token) return;
       roomManager.findMatch(
@@ -184,7 +197,8 @@ io.on("connection", (socket) => {
         payload.token,
         payload.name,
         payload.mode,
-        payload.levelOption
+        payload.levelOption,
+        payload.maxPlayers
       );
     }
   );

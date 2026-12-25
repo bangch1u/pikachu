@@ -155,15 +155,35 @@ export const PikachuBoard: React.FC<PikachuBoardProps> = ({
           )}
         </div>
 
-        {/* Classic Red Connector Laser SVG Overlay */}
+        {/* Classic Red Connector Laser SVG Overlay (Multi-color for 2-4 players!) */}
         <svg
           viewBox={`0 0 ${viewWidth} ${viewHeight}`}
           className="absolute inset-0 w-full h-full pointer-events-none z-20"
         >
           {renderedLines.map((line) => {
-            const outerColor = line.isMe ? "#dc2626" : "#0284c7";
-            const midColor = line.isMe ? "#ff1f1f" : "#38bdf8";
-            const coreColor = line.isMe ? "#ffe4e6" : "#e0f2fe";
+            let outerColor = "#dc2626";
+            let midColor = "#ff1f1f";
+            let coreColor = "#ffe4e6";
+
+            if (!line.isMe) {
+              if (line.actorSeat === 1) {
+                outerColor = "#d97706";
+                midColor = "#fb923c";
+                coreColor = "#ffedd5";
+              } else if (line.actorSeat === 3) {
+                outerColor = "#15803d";
+                midColor = "#4ade80";
+                coreColor = "#dcfce7";
+              } else if (line.actorSeat === 4) {
+                outerColor = "#a21caf";
+                midColor = "#e879f9";
+                coreColor = "#fae8ff";
+              } else {
+                outerColor = "#0284c7";
+                midColor = "#38bdf8";
+                coreColor = "#e0f2fe";
+              }
+            }
 
             return (
               <g key={line.id} className="animate-lightning">
@@ -221,6 +241,20 @@ export const PikachuBoard: React.FC<PikachuBoardProps> = ({
         {lightnings.map((bolt) => {
           const leftPct = (getCellCenterX(bolt.target.c, innerCols) / viewWidth) * 100;
           const topPct = (getCellCenterY(bolt.target.r, innerRows) / viewHeight) * 100;
+
+          let badgeClass = "bg-[#ffd000] text-[#2b1102] border-amber-100";
+          if (!bolt.isMe) {
+            if (bolt.actorSeat === 1) {
+              badgeClass = "bg-orange-500 text-white border-orange-200";
+            } else if (bolt.actorSeat === 3) {
+              badgeClass = "bg-emerald-400 text-slate-950 border-emerald-100";
+            } else if (bolt.actorSeat === 4) {
+              badgeClass = "bg-fuchsia-500 text-white border-fuchsia-200";
+            } else {
+              badgeClass = "bg-sky-500 text-white border-sky-200";
+            }
+          }
+
           return (
             <div
               key={`score-${bolt.id}`}
@@ -228,13 +262,11 @@ export const PikachuBoard: React.FC<PikachuBoardProps> = ({
               className="absolute z-30 pointer-events-none animate-float-score flex flex-col items-center"
             >
               <span
-                className={`px-2 py-0.5 rounded text-xs sm:text-sm font-black shadow-md border ${
-                  bolt.isMe
-                    ? "bg-[#ffd000] text-[#2b1102] border-amber-100"
-                    : "bg-sky-500 text-white border-sky-200"
-                }`}
+                className={`px-2 py-0.5 rounded text-xs sm:text-sm font-black shadow-md border whitespace-nowrap ${badgeClass}`}
               >
-                {bolt.isMe ? `+${bolt.points}` : `Đối thủ +${bolt.points}`}
+                {bolt.isMe
+                  ? `+${bolt.points}`
+                  : `${bolt.actorName} +${bolt.points}`}
               </span>
               {bolt.combo >= 2 && (
                 <span className="text-[11px] font-black text-amber-300 drop-shadow-[0_2px_2px_rgba(0,0,0,0.9)]">

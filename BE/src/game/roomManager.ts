@@ -19,7 +19,9 @@ import {
   ClientRoomSnapshot,
   GameMode,
   MatchSuccessPayload,
+  MaxPlayersOption,
   OnlineUserStatus,
+  PlayerSeat,
   PlayerState,
   PublicOnlineUser,
   PublicPlayerInfo,
@@ -42,6 +44,10 @@ interface QueueEntry {
   levelOption: number;
 }
 
+type QueueKey = "shared_2" | "dual_2" | "shared_4" | "dual_4";
+const ALL_QUEUE_KEYS: QueueKey[] = ["shared_2", "dual_2", "shared_4", "dual_4"];
+const MULTIPLAYER_QUEUE_WAIT_MS = 10000;
+
 export class RoomManager {
   private io: Server;
   private rooms = new Map<string, RoomState>();
@@ -58,10 +64,13 @@ export class RoomManager {
     }
   >();
   private inviteCooldowns = new Map<string, number>();
-  private queues: Record<GameMode, QueueEntry[]> = {
-    shared: [],
-    dual: [],
+  private queues: Record<QueueKey, QueueEntry[]> = {
+    shared_2: [],
+    dual_2: [],
+    shared_4: [],
+    dual_4: [],
   };
+  private queueTimers: Partial<Record<QueueKey, NodeJS.Timeout>> = {};
 
   constructor(io: Server) {
     this.io = io;
@@ -79,8 +88,10 @@ export class RoomManager {
     return {
       onlineUsers: this.onlineUsers.size,
       activeRooms: this.rooms.size,
-      queueShared: this.queues.shared.length,
-      queueDual: this.queues.dual.length,
+      queueShared1v1: this.queues.shared_2.length,
+      queueDual1v1: this.queues.dual_2.length,
+      queueShared4p: this.queues.shared_4.length,
+      queueDual4p: this.queues.dual_4.length,
     };
   }
 
@@ -172,8 +183,7 @@ export class RoomManager {
           status = "in_room";
         }
       } else if (
-        this.queues.shared.some((q) => q.token === token) ||
-        this.queues.dual.some((q) => q.token === token)
+        ALL_QUEUE_KEYS.some((k) => this.queues[k].some((q) => q.token === token))
       ) {
         status = "searching";
       }
@@ -205,6 +215,18 @@ export class RoomManager {
     if (n === -1) return -1; // -1 = Sequential 1 -> 9
     if (n <= 0) return 0; // 0 = Random (1..9)
     return clampLevel(n);
+  }
+
+  private sanitizeMaxPlayers(raw?: number): MaxPlayersOption {
+    return raw === 4 ? 4 : 2;
+  }
+
+  private assignNextSeat(room: RoomState): PlayerSeat {
+    const used = new Set(room.players.map((p) => p.seat));
+    for (const s of [1, 2, 3, 4] as PlayerSeat[]) {
+      if (!used.has(s)) return s;
+    }
+    return 1;
   }
 
   private pickRandomLevel(excludeLevel?: number): number {
@@ -274,8 +296,9 @@ export class RoomManager {
     const myBoard =
       room.mode === "dual" && me?.board ? me.board : room.sharedBoard;
 
+    // Only serialize 9x16 occupied mask for 1v1 Dual Mode (saves ~75% CPU/bandwidth in 3-4p rooms)
     const opponentOccupiedMask =
-      room.mode === "dual" && opponent?.board
+      room.mode === "dual" && room.players.length === 2 && opponent?.board
         ? this.getOccupiedMask(opponent.board)
         : undefined;
 
@@ -284,6 +307,7 @@ export class RoomManager {
       isPrivate: room.isPrivate,
       hostToken: room.hostToken,
       mode: room.mode,
+      maxPlayers: room.maxPlayers,
       levelOption: room.levelOption,
       level: room.level,
       status: room.status,
@@ -316,7 +340,7 @@ export class RoomManager {
     token: string,
     socketId: string,
     name: string,
-    seat: 1 | 2,
+    seat: PlayerSeat,
     ready: boolean,
     totalTiles: number
   ): PlayerState {
@@ -340,8 +364,13 @@ export class RoomManager {
   }
 
   private removeFromQueues(token: string) {
-    this.queues.shared = this.queues.shared.filter((q) => q.token !== token);
-    this.queues.dual = this.queues.dual.filter((q) => q.token !== token);
+    for (const k of ALL_QUEUE_KEYS) {
+      this.queues[k] = this.queues[k].filter((q) => q.token !== token);
+      if (this.queues[k].length < 2 && this.queueTimers[k]) {
+        clearTimeout(this.queueTimers[k]!);
+        delete this.queueTimers[k];
+      }
+    }
   }
 
   public registerSession(socket: Socket, token: string, name?: string) {
@@ -423,8 +452,8 @@ export class RoomManager {
       }
     }
 
-    for (const mode of ["shared", "dual"] as GameMode[]) {
-      for (const q of this.queues[mode]) {
+    for (const k of ALL_QUEUE_KEYS) {
+      for (const q of this.queues[k]) {
         if (q.token === token) q.name = cleanName;
       }
     }
@@ -438,7 +467,8 @@ export class RoomManager {
     fromName: string,
     targetToken: string,
     preferredMode?: GameMode,
-    preferredLevelOption?: number
+    preferredLevelOption?: number,
+    preferredMaxPlayers?: number
   ) {
     if (!fromToken || !targetToken || fromToken === targetToken) return;
 
@@ -484,7 +514,8 @@ export class RoomManager {
         fromToken,
         fromName,
         preferredMode === "dual" ? "dual" : "shared",
-        preferredLevelOption
+        preferredLevelOption,
+        preferredMaxPlayers
       );
       room = this.getRoomByToken(fromToken);
     }
@@ -498,9 +529,9 @@ export class RoomManager {
       return;
     }
 
-    if (room.players.length >= 2) {
+    if (room.players.length >= room.maxPlayers) {
       socket.emit("action_error", {
-        message: "Phòng hiện tại đã đủ 2 người chơi!",
+        message: `Phòng hiện tại đã đủ ${room.maxPlayers} người chơi!`,
       });
       return;
     }
@@ -514,6 +545,8 @@ export class RoomManager {
       fromName: cleanFromName,
       roomId: room.roomId,
       mode: room.mode,
+      maxPlayers: room.maxPlayers,
+      currentPlayers: room.players.length,
       levelOption: room.levelOption,
       level: room.level,
       sentAt: Date.now(),
@@ -548,7 +581,8 @@ export class RoomManager {
     token: string,
     name: string,
     mode: GameMode,
-    rawLevelOption?: number
+    rawLevelOption?: number,
+    rawMaxPlayers?: number
   ) {
     this.leaveCurrentRoom(socket, token);
     this.removeFromQueues(token);
@@ -559,6 +593,7 @@ export class RoomManager {
     const cols = DEFAULT_COLS;
     const totalTiles = rows * cols;
     const emptyBoard = Array.from({ length: rows + 2 }, () => Array(cols + 2).fill(0));
+    const maxPlayers = this.sanitizeMaxPlayers(rawMaxPlayers);
     const levelOption = this.sanitizeLevelOption(rawLevelOption);
     const initialLevel =
       levelOption === -1
@@ -574,6 +609,7 @@ export class RoomManager {
       isPrivate: true,
       hostToken: token,
       mode: mode === "dual" ? "dual" : "shared",
+      maxPlayers,
       levelOption,
       level: initialLevel,
       matchesPlayed: 0,
@@ -620,8 +656,10 @@ export class RoomManager {
       return;
     }
 
-    if (room.players.length >= 2) {
-      socket.emit("action_error", { message: "Phòng đã đủ 2 người chơi." });
+    if (room.players.length >= room.maxPlayers) {
+      socket.emit("action_error", {
+        message: `Phòng đã đủ tối đa ${room.maxPlayers} người chơi.`,
+      });
       return;
     }
 
@@ -629,7 +667,7 @@ export class RoomManager {
     this.removeFromQueues(token);
     this.socketToToken.set(socket.id, token);
 
-    const seat: 1 | 2 = room.players[0]?.seat === 1 ? 2 : 1;
+    const seat = this.assignNextSeat(room);
     const guest = this.createFreshPlayer(
       token,
       socket.id,
@@ -657,6 +695,26 @@ export class RoomManager {
       return;
     }
     room.mode = mode === "dual" ? "dual" : "shared";
+    this.emitRoomSnapshot(room);
+  }
+
+  public setRoomMaxPlayers(socket: Socket, token: string, rawMaxPlayers: number) {
+    const room = this.getRoomByToken(token);
+    if (!room || (room.status !== "waiting" && room.status !== "finished")) return;
+    if (room.hostToken !== token) {
+      socket.emit("action_error", {
+        message: "Chỉ chủ phòng mới được đổi số người tối đa.",
+      });
+      return;
+    }
+    const targetMax = this.sanitizeMaxPlayers(rawMaxPlayers);
+    if (room.players.length > targetMax) {
+      socket.emit("action_error", {
+        message: `Phòng đang có ${room.players.length} người, không thể giảm xuống ${targetMax} người!`,
+      });
+      return;
+    }
+    room.maxPlayers = targetMax;
     this.emitRoomSnapshot(room);
   }
 
@@ -690,7 +748,11 @@ export class RoomManager {
     player.ready = !player.ready;
     this.emitRoomSnapshot(room);
 
-    if (room.players.length === 2 && room.players.every((p) => p.ready)) {
+    // Auto-start when room reaches full capacity and everyone is ready (host can always start early at >=2)
+    if (
+      room.players.length === room.maxPlayers &&
+      room.players.every((p) => p.ready)
+    ) {
       this.startCountdown(room);
     }
   }
@@ -704,7 +766,7 @@ export class RoomManager {
       return;
     }
     if (room.players.length < 2) {
-      socket.emit("action_error", { message: "Cần đủ 2 người chơi để bắt đầu trận đấu." });
+      socket.emit("action_error", { message: "Cần ít nhất 2 người chơi để bắt đầu trận đấu." });
       return;
     }
 
@@ -712,72 +774,127 @@ export class RoomManager {
     this.startCountdown(room);
   }
 
+  private pruneQueueAndTryPop(
+    queueKey: QueueKey,
+    mode: GameMode,
+    maxPlayers: MaxPlayersOption,
+    allowPartialStart: boolean
+  ): boolean {
+    const queue = this.queues[queueKey];
+    // Remove stale/disconnected sockets
+    const valid: QueueEntry[] = [];
+    const seenTokens = new Set<string>();
+    for (const entry of queue) {
+      const s = this.io.sockets.sockets.get(entry.socketId);
+      if (s && s.connected && !seenTokens.has(entry.token)) {
+        seenTokens.add(entry.token);
+        valid.push(entry);
+      }
+    }
+    this.queues[queueKey] = valid;
+
+    const minNeeded = allowPartialStart ? 2 : maxPlayers;
+    if (valid.length < minNeeded) {
+      return false;
+    }
+
+    if (this.queueTimers[queueKey]) {
+      clearTimeout(this.queueTimers[queueKey]!);
+      delete this.queueTimers[queueKey];
+    }
+
+    const picked = valid.splice(0, maxPlayers);
+    this.queues[queueKey] = valid;
+
+    // Pick level preference fairly among matched players who chose a non-zero option
+    const explicitChoices = picked
+      .map((p) => p.levelOption)
+      .filter((opt) => opt !== 0);
+    const resolvedOption =
+      explicitChoices.length > 0
+        ? explicitChoices[Math.floor(Math.random() * explicitChoices.length)]
+        : 0;
+
+    const participants = picked
+      .map((p) => {
+        const sock = this.io.sockets.sockets.get(p.socketId);
+        return sock ? { token: p.token, socket: sock, name: p.name } : null;
+      })
+      .filter(
+        (x): x is { token: string; socket: Socket; name: string } => x !== null
+      );
+
+    if (participants.length >= 2) {
+      this.createMatchedRoom(participants, mode, maxPlayers, resolvedOption);
+      return true;
+    }
+    return false;
+  }
+
   public findMatch(
     socket: Socket,
     token: string,
     name: string,
     mode: GameMode,
-    rawLevelOption?: number
+    rawLevelOption?: number,
+    rawMaxPlayers?: number
   ) {
     const targetMode: GameMode = mode === "dual" ? "dual" : "shared";
+    const maxPlayers = this.sanitizeMaxPlayers(rawMaxPlayers);
     const levelOption = this.sanitizeLevelOption(rawLevelOption);
+    const queueKey: QueueKey = `${targetMode}_${maxPlayers}`;
+
     this.leaveCurrentRoom(socket, token);
     this.removeFromQueues(token);
     this.socketToToken.set(socket.id, token);
 
-    const queue = this.queues[targetMode];
-    // Prune disconnected sockets in queue
-    while (queue.length > 0) {
-      const candidate = queue[0];
-      const candidateSock = this.io.sockets.sockets.get(candidate.socketId);
-      if (!candidateSock || candidate.token === token) {
-        queue.shift();
-        continue;
-      }
-
-      // Match found! Resolve level preference fairly between both players
-      queue.shift();
-      let resolvedOption = 0;
-      if (candidate.levelOption === levelOption) {
-        resolvedOption = levelOption;
-      } else if (candidate.levelOption !== 0 && levelOption !== 0) {
-        resolvedOption =
-          Math.random() < 0.5 ? candidate.levelOption : levelOption;
-      } else {
-        resolvedOption =
-          candidate.levelOption !== 0 ? candidate.levelOption : levelOption;
-      }
-
-      this.createMatchedRoom(
-        { token: candidate.token, socket: candidateSock, name: candidate.name },
-        { token, socket, name },
-        targetMode,
-        resolvedOption
-      );
-      return;
-    }
-
     const cleanName = this.upsertOnlineUser(token, socket.id, name);
-    queue.push({
+    this.queues[queueKey].push({
       token,
       socketId: socket.id,
       name: cleanName,
       levelOption,
     });
-    socket.emit("matchmaking_status", { searching: true, mode: targetMode });
+
+    // If queue hits full capacity (2 for 1v1, 4 for 4-player Arena), start immediately!
+    if (this.pruneQueueAndTryPop(queueKey, targetMode, maxPlayers, false)) {
+      return;
+    }
+
+    // For 4-player queue: once >=2 players are waiting, start a 10s smart timer so 2-3 players never get stuck!
+    if (
+      maxPlayers === 4 &&
+      this.queues[queueKey].length >= 2 &&
+      !this.queueTimers[queueKey]
+    ) {
+      this.queueTimers[queueKey] = setTimeout(() => {
+        delete this.queueTimers[queueKey];
+        this.pruneQueueAndTryPop(queueKey, targetMode, maxPlayers, true);
+      }, MULTIPLAYER_QUEUE_WAIT_MS);
+    }
+
+    socket.emit("matchmaking_status", {
+      searching: true,
+      mode: targetMode,
+      maxPlayers,
+    });
     this.broadcastOnlineUsers();
   }
 
   public cancelFindMatch(socket: Socket, token: string) {
     this.removeFromQueues(token);
-    socket.emit("matchmaking_status", { searching: false, mode: null });
+    socket.emit("matchmaking_status", {
+      searching: false,
+      mode: null,
+      maxPlayers: null,
+    });
     this.broadcastOnlineUsers();
   }
 
   private createMatchedRoom(
-    p1Info: { token: string; socket: Socket; name: string },
-    p2Info: { token: string; socket: Socket; name: string },
+    participants: Array<{ token: string; socket: Socket; name: string }>,
     mode: GameMode,
+    maxPlayers: MaxPlayersOption,
     levelOption: number
   ) {
     const roomId = this.generateRoomCode();
@@ -792,28 +909,24 @@ export class RoomManager {
         ? this.pickRandomLevel()
         : clampLevel(levelOption);
 
-    const p1 = this.createFreshPlayer(
-      p1Info.token,
-      p1Info.socket.id,
-      p1Info.name,
-      1,
-      true,
-      totalTiles
-    );
-    const p2 = this.createFreshPlayer(
-      p2Info.token,
-      p2Info.socket.id,
-      p2Info.name,
-      2,
-      true,
-      totalTiles
+    const seats: PlayerSeat[] = [1, 2, 3, 4];
+    const players: PlayerState[] = participants.slice(0, 4).map((info, idx) =>
+      this.createFreshPlayer(
+        info.token,
+        info.socket.id,
+        info.name,
+        seats[idx] ?? 1,
+        true,
+        totalTiles
+      )
     );
 
     const room: RoomState = {
       roomId,
       isPrivate: false,
-      hostToken: p1.token,
+      hostToken: players[0].token,
       mode,
+      maxPlayers,
       levelOption,
       level: initialLevel,
       matchesPlayed: 0,
@@ -825,21 +938,22 @@ export class RoomManager {
       timeRemaining: MATCH_DURATION_SECONDS,
       countdownRemaining: COUNTDOWN_SECONDS,
       sharedBoard: emptyBoard,
-      players: [p1, p2],
+      players,
       winnerToken: null,
       winReason: null,
       createdAt: Date.now(),
     };
 
     this.rooms.set(roomId, room);
-    this.playerToRoom.set(p1.token, roomId);
-    this.playerToRoom.set(p2.token, roomId);
-
-    p1Info.socket.join(roomId);
-    p2Info.socket.join(roomId);
-
-    p1Info.socket.emit("matchmaking_status", { searching: false, mode: null });
-    p2Info.socket.emit("matchmaking_status", { searching: false, mode: null });
+    for (const info of participants) {
+      this.playerToRoom.set(info.token, roomId);
+      info.socket.join(roomId);
+      info.socket.emit("matchmaking_status", {
+        searching: false,
+        mode: null,
+        maxPlayers: null,
+      });
+    }
 
     this.startCountdown(room);
   }
@@ -967,6 +1081,7 @@ export class RoomManager {
       const publicPlayers = this.toPublicPlayers(room);
       const payload: MatchSuccessPayload = {
         actorToken: actor.token,
+        actorName: actor.name,
         actorSeat: actor.seat,
         p1,
         p2,
@@ -986,7 +1101,7 @@ export class RoomManager {
         this.finishSharedBoardCleared(room);
       }
     } else {
-      // Dual racing boards mode
+      // Multi-board racing mode (2..4 players)
       actor.remainingTiles = remaining;
       if (remaining === 0) {
         // Speed clear bonus
@@ -994,7 +1109,8 @@ export class RoomManager {
       }
 
       const publicPlayers = this.toPublicPlayers(room);
-      const actorMask = this.getOccupiedMask(targetBoard);
+      const actorMask =
+        room.players.length === 2 ? this.getOccupiedMask(targetBoard) : undefined;
 
       for (const recipient of room.players) {
         const recSock = this.io.sockets.sockets.get(recipient.socketId);
@@ -1003,6 +1119,7 @@ export class RoomManager {
         const isActor = recipient.token === actor.token;
         const payload: MatchSuccessPayload = {
           actorToken: actor.token,
+          actorName: actor.name,
           actorSeat: actor.seat,
           p1,
           p2,
@@ -1097,54 +1214,63 @@ export class RoomManager {
       players: this.toPublicPlayers(room),
     });
 
-    if (room.players.length === 2 && room.players.every((p) => p.ready && p.connected)) {
+    const connectedPlayers = room.players.filter((p) => p.connected);
+    if (
+      connectedPlayers.length >= 2 &&
+      connectedPlayers.every((p) => p.ready)
+    ) {
+      // Prune any offline players before starting rematch
+      for (const p of room.players) {
+        if (!p.connected) {
+          if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+          this.playerToRoom.delete(p.token);
+        }
+      }
+      room.players = connectedPlayers;
+      if (!room.players.some((p) => p.token === room.hostToken)) {
+        room.hostToken = room.players[0].token;
+      }
+
       const shouldAdvance = Boolean(room.pendingNextLevel);
       room.pendingNextLevel = false;
       this.startCountdown(room, shouldAdvance);
     }
   }
 
+  private determineRankedWinner(room: RoomState): string | "draw" | null {
+    if (room.players.length === 0) return null;
+    if (room.players.length === 1) return room.players[0].token;
+
+    const sorted = [...room.players].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.remainingTiles !== b.remainingTiles) {
+        return a.remainingTiles - b.remainingTiles;
+      }
+      if (b.pairsMatched !== a.pairsMatched) {
+        return b.pairsMatched - a.pairsMatched;
+      }
+      return b.maxCombo - a.maxCombo;
+    });
+
+    const top1 = sorted[0];
+    const top2 = sorted[1];
+    if (
+      top1.score === top2.score &&
+      top1.remainingTiles === top2.remainingTiles &&
+      top1.pairsMatched === top2.pairsMatched &&
+      top1.maxCombo === top2.maxCombo
+    ) {
+      return "draw";
+    }
+    return top1.token;
+  }
+
   private finishSharedBoardCleared(room: RoomState) {
-    const [p1, p2] = room.players;
-    if (!p1 || !p2) {
-      this.endRoomGame(room, p1?.token ?? null, "board_cleared");
-      return;
-    }
-    if (p1.score > p2.score) {
-      this.endRoomGame(room, p1.token, "board_cleared");
-    } else if (p2.score > p1.score) {
-      this.endRoomGame(room, p2.token, "board_cleared");
-    } else if (p1.pairsMatched !== p2.pairsMatched) {
-      this.endRoomGame(
-        room,
-        p1.pairsMatched > p2.pairsMatched ? p1.token : p2.token,
-        "board_cleared"
-      );
-    } else {
-      this.endRoomGame(room, "draw", "board_cleared");
-    }
+    this.endRoomGame(room, this.determineRankedWinner(room), "board_cleared");
   }
 
   private finishMatchByTimeout(room: RoomState) {
-    const [p1, p2] = room.players;
-    if (!p1 || !p2) {
-      this.endRoomGame(room, p1?.token ?? null, "timeout");
-      return;
-    }
-
-    if (p1.score !== p2.score) {
-      this.endRoomGame(room, p1.score > p2.score ? p1.token : p2.token, "timeout");
-    } else if (p1.remainingTiles !== p2.remainingTiles) {
-      this.endRoomGame(
-        room,
-        p1.remainingTiles < p2.remainingTiles ? p1.token : p2.token,
-        "timeout"
-      );
-    } else if (p1.maxCombo !== p2.maxCombo) {
-      this.endRoomGame(room, p1.maxCombo > p2.maxCombo ? p1.token : p2.token, "timeout");
-    } else {
-      this.endRoomGame(room, "draw", "timeout");
-    }
+    this.endRoomGame(room, this.determineRankedWinner(room), "timeout");
   }
 
   private endRoomGame(
@@ -1194,12 +1320,28 @@ export class RoomManager {
     }
 
     if (room.status === "playing" || room.status === "countdown") {
-      const survivor = room.players.find((p) => p.token !== token);
       room.players = room.players.filter((p) => p.token !== token);
-      if (survivor) {
-        this.endRoomGame(room, survivor.token, "opponent_left");
+      if (room.players.length === 0) {
+        this.destroyRoom(roomId);
+        this.broadcastOnlineUsers();
+        return;
+      }
+      if (!room.players.some((p) => p.token === room.hostToken)) {
+        room.hostToken = room.players[0].token;
+      }
+
+      const activeConnected = room.players.filter((p) => p.connected);
+      if (activeConnected.length >= 2) {
+        // In 3-4 player matches, remaining players continue competing!
+        this.io.to(room.roomId).emit("players_updated", {
+          players: this.toPublicPlayers(room),
+        });
+        this.broadcastOnlineUsers();
+      } else if (activeConnected.length === 1) {
+        this.endRoomGame(room, activeConnected[0].token, "opponent_left");
       } else {
         this.destroyRoom(roomId);
+        this.broadcastOnlineUsers();
       }
       return;
     }
@@ -1211,11 +1353,12 @@ export class RoomManager {
       return;
     }
 
-    // Transfer host to remaining player if waiting/finished
-    room.hostToken = room.players[0].token;
-    room.players[0].seat = 1;
-    if (room.status === "waiting") {
-      room.players[0].ready = true;
+    // Transfer host to remaining player if host left while waiting/finished
+    if (!room.players.some((p) => p.token === room.hostToken)) {
+      room.hostToken = room.players[0].token;
+      if (room.status === "waiting") {
+        room.players[0].ready = true;
+      }
     }
     this.emitRoomSnapshot(room);
     this.broadcastOnlineUsers();
@@ -1275,9 +1418,26 @@ export class RoomManager {
       this.playerToRoom.delete(token);
 
       if (activeRoom.status === "playing" || activeRoom.status === "countdown") {
-        const opponent = activeRoom.players.find((p) => p.token !== token && p.connected);
-        if (opponent) {
-          this.endRoomGame(activeRoom, opponent.token, "opponent_disconnected");
+        activeRoom.players = activeRoom.players.filter((p) => p.token !== token);
+        if (activeRoom.players.length === 0) {
+          this.destroyRoom(roomId);
+          return;
+        }
+        if (!activeRoom.players.some((p) => p.token === activeRoom.hostToken)) {
+          activeRoom.hostToken = activeRoom.players[0].token;
+        }
+        const activeConnected = activeRoom.players.filter((p) => p.connected);
+        if (activeConnected.length >= 2) {
+          this.io.to(activeRoom.roomId).emit("players_updated", {
+            players: this.toPublicPlayers(activeRoom),
+          });
+          this.broadcastOnlineUsers();
+        } else if (activeConnected.length === 1) {
+          this.endRoomGame(
+            activeRoom,
+            activeConnected[0].token,
+            "opponent_disconnected"
+          );
         } else {
           this.destroyRoom(roomId);
         }
@@ -1286,9 +1446,12 @@ export class RoomManager {
         if (activeRoom.players.length === 0) {
           this.destroyRoom(roomId);
         } else {
-          activeRoom.hostToken = activeRoom.players[0].token;
-          activeRoom.players[0].seat = 1;
-          activeRoom.players[0].ready = true;
+          if (!activeRoom.players.some((p) => p.token === activeRoom.hostToken)) {
+            activeRoom.hostToken = activeRoom.players[0].token;
+            if (activeRoom.status === "waiting") {
+              activeRoom.players[0].ready = true;
+            }
+          }
           this.emitRoomSnapshot(activeRoom);
         }
       }
