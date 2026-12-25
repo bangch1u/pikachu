@@ -23,12 +23,31 @@ body {
       transparent 9px
     );
   min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Safe-area padding for notched mobile phones in landscape mode */
+.safe-landscape-pad {
+  padding-left: max(0.375rem, env(safe-area-inset-left));
+  padding-right: max(0.375rem, env(safe-area-inset-right));
+  padding-bottom: max(0.125rem, env(safe-area-inset-bottom));
+}
+
+/* Lock 1-screen zero-scroll lobby only on desktop viewports tall enough (>=650px) */
+@media (min-width: 1024px) and (min-height: 650px) {
+  .desktop-one-screen {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
 }
 
 /* Original 40x50 Kawai 2003 full-bleed tile frame + classic selection overlays */
 .pikachu-classic-tile {
   background: #efd6b6;
   border: 1px solid #15993e;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: filter 0.06s ease;
 }
 
