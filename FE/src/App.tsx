@@ -10,6 +10,7 @@ import {
   LogOut,
   Maximize2,
   Minimize2,
+  Music,
   Play,
   RefreshCw,
   RotateCcw,
@@ -183,11 +184,18 @@ export const App: React.FC = () => {
   const [boardShaking, setBoardShaking] = useState<boolean>(false);
 
   // UI feedback & Mobile orientation states
-  const [muted, setMuted] = useState<boolean>(false);
+  const [muted, setMuted] = useState<boolean>(() => sfx.muted);
+  const [bgmMuted, setBgmMuted] = useState<boolean>(() => sfx.bgmMuted);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
-  const [isMobilePortrait, setIsMobilePortrait] = useState<boolean>(false);
-  const [isCompactLandscape, setIsCompactLandscape] = useState<boolean>(false);
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 1280,
+    h: typeof window !== "undefined" ? window.innerHeight : 720,
+  }));
+  const [forcedLandscape, setForcedLandscape] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return sessionStorage.getItem("pikachu_forced_landscape") === "1";
+  });
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [dismissedRotateTip, setDismissedRotateTip] = useState<boolean>(false);
 
@@ -195,13 +203,14 @@ export const App: React.FC = () => {
     setToast(msg);
   }, []);
 
-  // Track mobile portrait vs horizontal landscape & fullscreen state
+  // Track exact visible viewport dimensions & fullscreen state
   useEffect(() => {
     const updateViewportMode = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      setIsMobilePortrait(w < 900 && h > w);
-      setIsCompactLandscape(h <= 540 && w > h);
+      const vv = window.visualViewport;
+      const w = Math.round(vv ? vv.width : window.innerWidth);
+      const h = Math.round(vv ? vv.height : window.innerHeight);
+      setViewport({ w, h });
+
       const docAny = document as Document & {
         webkitFullscreenElement?: Element | null;
       };
@@ -213,18 +222,53 @@ export const App: React.FC = () => {
     updateViewportMode();
     window.addEventListener("resize", updateViewportMode);
     window.addEventListener("orientationchange", updateViewportMode);
+    window.visualViewport?.addEventListener("resize", updateViewportMode);
     document.addEventListener("fullscreenchange", updateViewportMode);
     document.addEventListener("webkitfullscreenchange", updateViewportMode);
 
     return () => {
       window.removeEventListener("resize", updateViewportMode);
       window.removeEventListener("orientationchange", updateViewportMode);
+      window.visualViewport?.removeEventListener("resize", updateViewportMode);
       document.removeEventListener("fullscreenchange", updateViewportMode);
       document.removeEventListener("webkitfullscreenchange", updateViewportMode);
     };
   }, []);
 
-  const handleToggleLandscapeFullscreen = useCallback(async () => {
+  // Computed effective stage dimensions (supports instant 90deg CSS rotation without OS auto-rotate!)
+  const isPortraitViewport = viewport.h > viewport.w;
+  const isForcedRotated = forcedLandscape && isPortraitViewport;
+  const stageW = isForcedRotated ? viewport.h : viewport.w;
+  const stageH = isForcedRotated ? viewport.w : viewport.h;
+  const isMobilePortrait = !isForcedRotated && viewport.w < 900 && isPortraitViewport;
+  const isCompactLandscape =
+    stageW > stageH && (stageH <= 620 || stageW < 1024);
+
+  useEffect(() => {
+    if (isForcedRotated) {
+      document.body.classList.add("forced-landscape-lock");
+    } else {
+      document.body.classList.remove("forced-landscape-lock");
+    }
+    return () => {
+      document.body.classList.remove("forced-landscape-lock");
+    };
+  }, [isForcedRotated]);
+
+  // 1-tap instant game rotation (works on 100% of iOS/Android browsers even with phone Auto-Rotate OFF)
+  const handleToggleForcedRotate = useCallback(() => {
+    setForcedLandscape((prev) => {
+      const next = !prev;
+      if (next) {
+        sessionStorage.setItem("pikachu_forced_landscape", "1");
+      } else {
+        sessionStorage.removeItem("pikachu_forced_landscape");
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleFullscreenOnly = useCallback(async () => {
     const docAny = document as Document & {
       webkitFullscreenElement?: Element | null;
       webkitExitFullscreen?: () => Promise<void>;
@@ -232,31 +276,18 @@ export const App: React.FC = () => {
     const rootAny = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void>;
     };
-    const orientationAny = screen.orientation as ScreenOrientation & {
-      lock?: (mode: string) => Promise<void>;
-      unlock?: () => void;
-    };
-
     const currentlyFull = Boolean(
       document.fullscreenElement || docAny.webkitFullscreenElement
     );
 
-    if (currentlyFull && window.innerWidth > window.innerHeight) {
-      try {
-        orientationAny?.unlock?.();
-      } catch {}
-      try {
+    try {
+      if (currentlyFull) {
         if (document.exitFullscreen) {
           await document.exitFullscreen();
         } else if (docAny.webkitExitFullscreen) {
           await docAny.webkitExitFullscreen();
         }
-      } catch {}
-      return;
-    }
-
-    try {
-      if (!currentlyFull) {
+      } else {
         if (rootAny.requestFullscreen) {
           await rootAny.requestFullscreen();
         } else if (rootAny.webkitRequestFullscreen) {
@@ -264,19 +295,11 @@ export const App: React.FC = () => {
         }
       }
     } catch {}
+  }, []);
 
-    try {
-      await orientationAny?.lock?.("landscape");
-    } catch {}
-
-    setTimeout(() => {
-      if (window.innerHeight > window.innerWidth) {
-        showToast(
-          "Hãy xoay ngang điện thoại (nhớ bật Tự động xoay màn hình) để bàn cờ phóng to cực nét!"
-        );
-      }
-    }, 350);
-  }, [showToast]);
+  useEffect(() => {
+    sfx.initBgm();
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -591,8 +614,14 @@ export const App: React.FC = () => {
 
   const toggleMute = () => {
     const next = !muted;
-    sfx.muted = next;
+    sfx.setSfxMuted(next);
     setMuted(next);
+  };
+
+  const toggleBgm = () => {
+    const next = !bgmMuted;
+    sfx.setBgmMuted(next);
+    setBgmMuted(next);
   };
 
   // Lobby Actions
@@ -901,8 +930,27 @@ export const App: React.FC = () => {
     }
   };
 
+  const isInGameView = Boolean(
+    offlineGame || (room && room.status !== "waiting")
+  );
+
   return (
-    <div className="min-h-screen classic-wood-bg text-amber-100 flex flex-col justify-center relative overflow-x-hidden">
+    <div
+      style={
+        isForcedRotated
+          ? { width: `${stageW}px`, height: `${stageH}px` }
+          : undefined
+      }
+      className={
+        isForcedRotated
+          ? `forced-landscape-stage classic-wood-bg text-amber-100 flex flex-col ${
+              isInGameView
+                ? "justify-center overflow-hidden"
+                : "justify-start overflow-y-auto overflow-x-hidden"
+            }`
+          : "min-h-screen classic-wood-bg text-amber-100 flex flex-col justify-center relative overflow-x-hidden"
+      }
+    >
       {/* Toast Notification */}
       {toast && (
         <div className="fixed top-4 right-4 z-50 max-w-sm bg-[#2b1102]/95 border-2 border-[#d49b35] text-[#ffd966] px-4 py-2.5 rounded-xl shadow-2xl text-sm font-bold">
@@ -969,7 +1017,10 @@ export const App: React.FC = () => {
       {offlineGame || (room && room.status !== "waiting") ? (
         isCompactLandscape ? (
           /* ---- DEDICATED MOBILE LANDSCAPE FULL-HEIGHT ARCADE LAYOUT ---- */
-          <div className="h-[100dvh] max-h-[100dvh] w-full overflow-hidden safe-landscape-pad py-1 flex flex-row items-stretch justify-between gap-1.5 select-none">
+          <div
+            style={{ height: `${stageH}px`, maxHeight: `${stageH}px` }}
+            className="w-full overflow-hidden safe-landscape-pad py-1 flex flex-row items-stretch justify-between gap-1.5 select-none"
+          >
             {/* LEFT COMPACT STATS COLUMN */}
             <aside className="w-[86px] sm:w-[98px] shrink-0 flex flex-col items-center justify-between py-1 px-1 bg-[#1b0901]/65 border border-[#5c3110]/80 rounded-xl text-center">
               <ClassicLogo className="w-20 shrink-0" />
@@ -1039,7 +1090,12 @@ export const App: React.FC = () => {
 
             {/* CENTER MAXIMIZED 9x16 BOARD (FILLS ~98% OF MOBILE LANDSCAPE HEIGHT) */}
             <div className="flex-1 min-w-0 h-full flex items-center justify-center">
-              <div className="w-full max-w-[calc((100dvh-8px)*1.3975)] flex items-center justify-center">
+              <div
+                style={{
+                  maxWidth: `${Math.max(260, Math.floor((stageH - 10) * 1.3975))}px`,
+                }}
+                className="w-full flex items-center justify-center"
+              >
                 <PikachuBoard
                   board={offlineGame ? offlineGame.board : room!.myBoard}
                   selected={selectedCell}
@@ -1107,11 +1163,25 @@ export const App: React.FC = () => {
                   <RefreshCw className="w-4 h-4" />
                 </button>
 
-                {/* Sound */}
+                {/* Background Music (Original Kawai 2003 BGM) */}
+                <button
+                  type="button"
+                  onClick={toggleBgm}
+                  title={bgmMuted ? "Bật nhạc nền gốc" : "Tắt nhạc nền gốc"}
+                  className="relative w-8 h-8 rounded-lg bg-[#ffd000]/15 border border-[#ffd000]/45 flex items-center justify-center text-[#ffd000] active:scale-95"
+                >
+                  <Music
+                    className={`w-4 h-4 ${
+                      bgmMuted ? "text-red-400 opacity-60" : "text-[#ffd000]"
+                    }`}
+                  />
+                </button>
+
+                {/* Sound Effects */}
                 <button
                   type="button"
                   onClick={toggleMute}
-                  title={muted ? "Bật âm thanh" : "Tắt âm thanh"}
+                  title={muted ? "Bật hiệu ứng âm thanh" : "Tắt hiệu ứng âm thanh"}
                   className="w-8 h-8 rounded-lg bg-[#ffd000]/15 border border-[#ffd000]/45 flex items-center justify-center text-[#ffd000] active:scale-95"
                 >
                   {muted ? (
@@ -1121,19 +1191,30 @@ export const App: React.FC = () => {
                   )}
                 </button>
 
-                {/* Fullscreen Toggle */}
-                <button
-                  type="button"
-                  onClick={handleToggleLandscapeFullscreen}
-                  title="Toàn màn hình"
-                  className="w-8 h-8 rounded-lg bg-[#ffd000]/15 border border-[#ffd000]/45 flex items-center justify-center text-[#ffd000] active:scale-95"
-                >
-                  {isFullscreen ? (
-                    <Minimize2 className="w-4 h-4" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4" />
-                  )}
-                </button>
+                {/* Rotate back to Portrait (when Forced CSS Landscape is active) OR Toggle Fullscreen */}
+                {isForcedRotated ? (
+                  <button
+                    type="button"
+                    onClick={handleToggleForcedRotate}
+                    title="Xoay dọc lại"
+                    className="w-8 h-8 rounded-lg bg-lime-400/20 border border-lime-400/60 flex items-center justify-center text-lime-300 active:scale-95"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleToggleFullscreenOnly}
+                    title="Toàn màn hình"
+                    className="w-8 h-8 rounded-lg bg-[#ffd000]/15 border border-[#ffd000]/45 flex items-center justify-center text-[#ffd000] active:scale-95"
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="w-4 h-4" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
 
                 {/* Replay (Offline) */}
                 {offlineGame && (
@@ -1180,7 +1261,7 @@ export const App: React.FC = () => {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={handleToggleLandscapeFullscreen}
+                    onClick={handleToggleForcedRotate}
                     className="px-2.5 py-1 rounded-lg bg-[#ffd000] text-[#2b1102] text-xs font-black shadow cursor-pointer"
                   >
                     Xoay ngang
@@ -1334,7 +1415,23 @@ export const App: React.FC = () => {
 
             {/* CLASSIC BOTTOM ACTION BAR (Matches screenshot: Tắt âm thanh | Đổi vị trí | Gợi ý | Xoay ngang | Chơi lại / Thoát) */}
             <div className="mt-0.5 flex flex-wrap items-center justify-center gap-4 sm:gap-8 py-1 select-none">
-              {/* 1. Sound Toggle */}
+              {/* 0. Original Kawai 2003 Background Music Toggle */}
+              <button
+                type="button"
+                onClick={toggleBgm}
+                className="group flex items-center gap-2 text-[#d9a441] hover:text-[#ffd000] font-bold text-xs sm:text-base transition cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-[#ffd000]/15 border border-[#ffd000]/40 flex items-center justify-center text-[#ffd000] group-hover:scale-110 transition">
+                  <Music
+                    className={`w-4 h-4 ${
+                      bgmMuted ? "text-red-400 opacity-65" : "text-[#ffd000]"
+                    }`}
+                  />
+                </span>
+                <span>{bgmMuted ? "Bật nhạc nền" : "Tắt nhạc nền"}</span>
+              </button>
+
+              {/* 1. Sound Effects Toggle */}
               <button
                 type="button"
                 onClick={toggleMute}
@@ -1394,10 +1491,10 @@ export const App: React.FC = () => {
                 </span>
               </button>
 
-              {/* Mobile/Tablet Rotate & Fullscreen Button */}
+              {/* Mobile/Tablet 1-Tap Instant Rotate Button */}
               <button
                 type="button"
-                onClick={handleToggleLandscapeFullscreen}
+                onClick={handleToggleForcedRotate}
                 className="lg:hidden group flex items-center gap-1.5 text-[#ffd000] hover:text-amber-200 font-bold text-xs sm:text-sm transition cursor-pointer"
               >
                 <span className="w-7 h-7 rounded-full bg-[#ffd000]/20 border border-[#ffd000]/60 flex items-center justify-center text-[#ffd000]">
@@ -1679,6 +1776,24 @@ export const App: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    onClick={
+                      isPortraitViewport || isForcedRotated
+                        ? handleToggleForcedRotate
+                        : handleToggleFullscreenOnly
+                    }
+                    className={`lg:hidden px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                      isForcedRotated
+                        ? "bg-lime-500/20 border-lime-400/60 text-lime-300"
+                        : "bg-[#472006] border-[#ffd000]/50 text-[#ffd000]"
+                    }`}
+                  >
+                    <Smartphone
+                      className={`w-3.5 h-3.5 ${isForcedRotated ? "" : "-rotate-90"}`}
+                    />
+                    <span>{isForcedRotated ? "Xoay dọc" : "Xoay ngang"}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => copyRoomCode(room.roomId)}
                     className="px-2.5 py-1.5 rounded-lg bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-xs font-bold text-amber-100 flex items-center gap-1.5 cursor-pointer"
                   >
@@ -1706,6 +1821,18 @@ export const App: React.FC = () => {
                         <Link2 className="w-3.5 h-3.5" /> Link mời
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleBgm}
+                    className="p-2 rounded-lg bg-[#472006] hover:bg-[#5c2a09] border border-[#8c5219] text-[#ffd000] cursor-pointer"
+                    title={bgmMuted ? "Bật nhạc nền gốc" : "Tắt nhạc nền gốc"}
+                  >
+                    <Music
+                      className={`w-4 h-4 ${
+                        bgmMuted ? "text-red-400 opacity-60" : "text-[#ffd000]"
+                      }`}
+                    />
                   </button>
                   <button
                     type="button"
@@ -1951,26 +2078,47 @@ export const App: React.FC = () => {
                 )}
               </div>
 
-              {/* Mobile Rotate / Fullscreen Toggle */}
+              {/* Mobile Instant 90-deg Rotate Toggle (works without OS auto-rotate!) */}
               <button
                 type="button"
-                onClick={handleToggleLandscapeFullscreen}
-                className="lg:hidden p-2 rounded-xl bg-[#3b1a04] border border-[#ffd000]/50 text-[#ffd000] hover:bg-[#4f2407] cursor-pointer"
-                title="Xoay ngang / Toàn màn hình"
+                onClick={
+                  isPortraitViewport || isForcedRotated
+                    ? handleToggleForcedRotate
+                    : handleToggleFullscreenOnly
+                }
+                className={`lg:hidden px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1 cursor-pointer ${
+                  isForcedRotated
+                    ? "bg-lime-500/20 border-lime-400/60 text-lime-300"
+                    : "bg-[#3b1a04] border-[#ffd000]/50 text-[#ffd000] hover:bg-[#4f2407]"
+                }`}
+                title={isForcedRotated ? "Xoay dọc lại" : "Xoay ngang màn hình game"}
               >
-                {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Smartphone className="w-4 h-4 -rotate-90" />
-                )}
+                <Smartphone
+                  className={`w-4 h-4 ${isForcedRotated ? "" : "-rotate-90"}`}
+                />
+                <span>{isForcedRotated ? "Xoay dọc" : "Xoay ngang"}</span>
               </button>
 
-              {/* Sound Toggle */}
+              {/* Background Music Toggle */}
+              <button
+                type="button"
+                onClick={toggleBgm}
+                className="p-2 rounded-xl bg-[#3b1a04] border border-[#8c5219] text-[#ffd000] hover:bg-[#4f2407] cursor-pointer"
+                title={bgmMuted ? "Bật nhạc nền Pikachu gốc" : "Tắt nhạc nền Pikachu gốc"}
+              >
+                <Music
+                  className={`w-4 h-4 ${
+                    bgmMuted ? "text-red-400 opacity-60" : "text-[#ffd000]"
+                  }`}
+                />
+              </button>
+
+              {/* Sound Effects Toggle */}
               <button
                 type="button"
                 onClick={toggleMute}
                 className="p-2 rounded-xl bg-[#3b1a04] border border-[#8c5219] text-[#ffd000] hover:bg-[#4f2407] cursor-pointer"
-                title={muted ? "Bật âm thanh" : "Tắt âm thanh"}
+                title={muted ? "Bật hiệu ứng âm thanh" : "Tắt hiệu ứng âm thanh"}
               >
                 {muted ? (
                   <VolumeX className="w-4 h-4 text-red-400" />

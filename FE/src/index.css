@@ -26,11 +26,29 @@ body {
   min-height: 100dvh;
 }
 
-/* Safe-area padding for notched mobile phones in landscape mode */
+/* Safe-area padding for notched mobile phones in both native & forced-90deg landscape */
 .safe-landscape-pad {
-  padding-left: max(0.375rem, env(safe-area-inset-left));
-  padding-right: max(0.375rem, env(safe-area-inset-right));
+  padding-left: max(0.375rem, env(safe-area-inset-left), env(safe-area-inset-top));
+  padding-right: max(0.375rem, env(safe-area-inset-right), env(safe-area-inset-bottom));
   padding-bottom: max(0.125rem, env(safe-area-inset-bottom));
+}
+
+/* Forced 90-degree CSS landscape container (works instantly even when phone OS auto-rotate is OFF) */
+.forced-landscape-stage {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  z-index: 40;
+}
+
+body.forced-landscape-lock {
+  overflow: hidden !important;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 /* Lock 1-screen zero-scroll lobby only on desktop viewports tall enough (>=650px) */

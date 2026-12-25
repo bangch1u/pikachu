@@ -1,6 +1,89 @@
 class SoundEffects {
   private ctx: AudioContext | null = null;
+  private bgm: HTMLAudioElement | null = null;
+  private unlockBound = false;
   public muted = false;
+  public bgmMuted = false;
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      this.muted = localStorage.getItem("pikachu_sfx_muted") === "1";
+      this.bgmMuted = localStorage.getItem("pikachu_bgm_muted") === "1";
+    }
+  }
+
+  private ensureBgm(): HTMLAudioElement | null {
+    if (typeof window === "undefined") return null;
+    if (!this.bgm) {
+      const audio = new Audio("/audio/pikachu_bgm.mp3");
+      audio.loop = true;
+      audio.preload = "auto";
+      audio.volume = 0.4;
+      this.bgm = audio;
+    }
+    return this.bgm;
+  }
+
+  /**
+   * Initializes original Classic Pikachu 2003 background music and unlocks playback
+   * automatically on the user's first tap/click if browser autoplay policy blocks initial load.
+   */
+  public initBgm() {
+    if (typeof window === "undefined") return;
+    const audio = this.ensureBgm();
+    if (!audio) return;
+
+    const tryPlay = () => {
+      if (this.bgmMuted || document.hidden) return;
+      audio.play().catch(() => {});
+    };
+
+    if (!this.bgmMuted) {
+      tryPlay();
+    }
+
+    if (!this.unlockBound) {
+      this.unlockBound = true;
+      const unlockOnGesture = () => {
+        if (!this.bgmMuted && audio.paused) {
+          audio.play().catch(() => {});
+        }
+      };
+
+      window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
+      window.addEventListener("touchstart", unlockOnGesture, { passive: true });
+      window.addEventListener("keydown", unlockOnGesture, { passive: true });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          audio.pause();
+        } else if (!this.bgmMuted) {
+          audio.play().catch(() => {});
+        }
+      });
+    }
+  }
+
+  public setBgmMuted(mute: boolean) {
+    this.bgmMuted = mute;
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pikachu_bgm_muted", mute ? "1" : "0");
+    }
+    const audio = this.ensureBgm();
+    if (!audio) return;
+    if (mute) {
+      audio.pause();
+    } else {
+      audio.play().catch(() => {});
+    }
+  }
+
+  public setSfxMuted(mute: boolean) {
+    this.muted = mute;
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pikachu_sfx_muted", mute ? "1" : "0");
+    }
+  }
 
   private getContext(): AudioContext | null {
     if (this.muted) return null;
