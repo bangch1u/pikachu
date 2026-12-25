@@ -73,9 +73,7 @@ export const OnlineUsersPanel: React.FC<OnlineUsersPanelProps> = ({
       .filter((u) => u.token !== myToken)
       .sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
 
-    const count = isConnected
-      ? others.length + 1
-      : uniqueMap.size;
+    const count = me ? uniqueMap.size : uniqueMap.size + (isConnected && uniqueMap.size === 0 ? 1 : 0);
 
     return {
       meEntry: me,

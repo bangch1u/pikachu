@@ -61,10 +61,21 @@ function getOrCreatePlayerToken(): string {
   const key = "pikachu_player_token";
   let token = localStorage.getItem(key);
   if (!token) {
-    token = `p_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+    // Migrate smoothly if an older sessionStorage token exists in this tab
+    const legacy = sessionStorage.getItem(key);
+    token =
+      legacy ||
+      `p_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
     localStorage.setItem(key, token);
   }
   return token;
+}
+
+function isAutomatedBotBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (navigator.webdriver) return true;
+  const ua = navigator.userAgent || "";
+  return /headlesschrome|bot|crawler|spider|prerender|vercel|lighthouse/i.test(ua);
 }
 
 interface OfflineGameState {
@@ -127,8 +138,8 @@ export const App: React.FC = () => {
       `Player_${Math.floor(100 + Math.random() * 900)}`
   );
   const [selectedMode, setSelectedMode] = useState<GameMode>("shared");
-  /** 0 = Random (1..9) for Online 1v1, or 1..9 for specific level */
-  const [selectedLevelOption, setSelectedLevelOption] = useState<number>(0);
+  /** -1 = Sequential (1 -> 9), 0 = Random (1..9), or 1..9 for specific level */
+  const [selectedLevelOption, setSelectedLevelOption] = useState<number>(-1);
   /** Starting level (1..9) for Offline Classic Single-player */
   const [offlineStartLevel, setOfflineStartLevel] = useState<number>(1);
   const [joinCodeInput, setJoinCodeInput] = useState<string>(() => {
@@ -227,10 +238,24 @@ export const App: React.FC = () => {
     socket.on("connect", () => {
       setIsConnected(true);
       setIsWakingServer(false);
-      socket.emit("register_session", {
-        token: playerToken,
-        name: localStorage.getItem("pikachu_trainer_name") || undefined,
-      });
+      if (isAutomatedBotBrowser()) return;
+
+      const emitRegister = () => {
+        socket.emit("register_session", {
+          token: playerToken,
+          name: localStorage.getItem("pikachu_trainer_name") || undefined,
+          isBot: false,
+        });
+      };
+
+      const docWithPrerender = document as Document & { prerendering?: boolean };
+      if (docWithPrerender.prerendering) {
+        document.addEventListener("prerenderingchange", emitRegister, {
+          once: true,
+        });
+      } else {
+        emitRegister();
+      }
     });
 
     socket.on("disconnect", () => {
@@ -423,7 +448,27 @@ export const App: React.FC = () => {
       showToast(`${data.targetName} đã từ chối lời mời thách đấu.`);
     });
 
+    // Active heartbeat every 8s + instant teardown on tab close/refresh so ghost sockets never linger
+    const heartbeatInterval = setInterval(() => {
+      if (socket.connected && !isAutomatedBotBrowser()) {
+        socket.emit("presence_ping", { token: playerToken });
+      }
+    }, 8000);
+
+    const handlePageClosing = () => {
+      if (socket.connected) {
+        socket.emit("client_closing", { token: playerToken });
+        socket.disconnect();
+      }
+    };
+
+    window.addEventListener("pagehide", handlePageClosing);
+    window.addEventListener("beforeunload", handlePageClosing);
+
     return () => {
+      clearInterval(heartbeatInterval);
+      window.removeEventListener("pagehide", handlePageClosing);
+      window.removeEventListener("beforeunload", handlePageClosing);
       socket.disconnect();
     };
   }, [playerToken, showToast, spawnLightning]);
@@ -748,7 +793,9 @@ export const App: React.FC = () => {
                     : "2 Bảng Đua Tốc Độ"}{" "}
                   •{" "}
                   <strong className="text-[#ffd000]">
-                    {incomingInvite.levelOption === 0
+                    {incomingInvite.levelOption === -1
+                      ? `Đi từ 1→9 (Màn ${incomingInvite.level})`
+                      : incomingInvite.levelOption === 0
                       ? `Ngẫu nhiên (Màn ${incomingInvite.level})`
                       : `Màn ${incomingInvite.level}`}
                   </strong>{" "}
@@ -1156,6 +1203,18 @@ export const App: React.FC = () => {
                   <p className="text-xs sm:text-sm text-[#d4a048] mt-1">
                     {getWinReasonText(room.winReason)}
                   </p>
+                  {room.players.length === 2 && (
+                    <div className="mt-1.5 inline-block px-3 py-0.5 rounded-full bg-[#1b0901] border border-[#61330e] text-xs font-extrabold text-amber-200">
+                      Tỷ số ván thắng:{" "}
+                      <span className="text-[#ffd000]">{me?.wins ?? 0}</span> -{" "}
+                      <span className="text-sky-300">{opponent?.wins ?? 0}</span>
+                      {room.levelOption === -1 && (
+                        <span className="ml-1.5 text-lime-300">
+                          • Chuỗi Màn {room.level}/{TOTAL_LEVELS}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-[#1b0901] border border-[#5c3110] rounded-2xl p-3.5 space-y-2.5 text-sm">
@@ -1491,7 +1550,7 @@ export const App: React.FC = () => {
               <ClassicLogo className="w-28 sm:w-32 shrink-0" />
               <div className="hidden md:block">
                 <div className="text-[#ffd000] font-black text-sm sm:text-base tracking-wide leading-tight">
-                  PIKACHU CỔ ĐIỂN 2003 & ĐẤU SOLO 1v1 ONLINE
+                  PIKACHU CỔ ĐIỂN & ĐẤU SOLO 1v1 ONLINE
                 </div>
                 <div className="text-[11px] text-[#c7953b] font-semibold">
                   Đủ 9 màn quy luật dồn ô kinh điển • Tranh giành trực tiếp & Đua tốc độ

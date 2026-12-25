@@ -9,6 +9,7 @@ export interface PublicPlayerInfo {
   seat: 1 | 2;
   ready: boolean;
   connected: boolean;
+  wins: number;
   score: number;
   combo: number;
   maxCombo: number;

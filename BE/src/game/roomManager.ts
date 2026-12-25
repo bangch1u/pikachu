@@ -32,6 +32,8 @@ const COUNTDOWN_SECONDS = 3;
 const COMBO_WINDOW_MS = 4000;
 const RECONNECT_GRACE_MS = 15000;
 const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const BOT_UA_REGEX =
+  /headlesschrome|bot|crawler|spider|crawling|prerender|vercel|lighthouse|facebookexternalhit|discordbot|telegrambot|slackbot|whatsapp|curl|python-urllib|go-http-client/i;
 
 interface QueueEntry {
   token: string;
@@ -45,6 +47,7 @@ export class RoomManager {
   private rooms = new Map<string, RoomState>();
   private playerToRoom = new Map<string, string>();
   private socketToToken = new Map<string, string>();
+  private socketLastSeen = new Map<string, number>();
   private onlineUsers = new Map<
     string,
     {
@@ -62,6 +65,14 @@ export class RoomManager {
 
   constructor(io: Server) {
     this.io = io;
+    // Periodically sweep dead/zombie sockets so online count is always 100% exact
+    setInterval(() => {
+      const before = this.onlineUsers.size;
+      const users = this.getOnlineUsersSnapshot();
+      if (users.length !== before) {
+        this.io.emit("online_users", { users });
+      }
+    }, 8000);
   }
 
   public getStats() {
@@ -71,6 +82,12 @@ export class RoomManager {
       queueShared: this.queues.shared.length,
       queueDual: this.queues.dual.length,
     };
+  }
+
+  private isBotSocket(socket: Socket): boolean {
+    const ua = String(socket.handshake.headers["user-agent"] || "");
+    if (!ua) return false;
+    return BOT_UA_REGEX.test(ua);
   }
 
   private upsertOnlineUser(
@@ -83,11 +100,21 @@ export class RoomManager {
       rawName && rawName.trim()
         ? this.sanitizeName(rawName)
         : existing?.name ?? this.sanitizeName(rawName);
+
+    const currentSock = this.io.sockets.sockets.get(socketId);
+    if (!currentSock || !currentSock.connected || this.isBotSocket(currentSock)) {
+      return cleanName;
+    }
+
+    this.socketLastSeen.set(socketId, Date.now());
     const socketIds = existing?.socketIds ?? new Set<string>();
+    const now = Date.now();
     for (const id of Array.from(socketIds)) {
       const s = this.io.sockets.sockets.get(id);
-      if (!s || !s.connected) {
+      const lastSeen = this.socketLastSeen.get(id) ?? now;
+      if (!s || !s.connected || now - lastSeen > 25000) {
         socketIds.delete(id);
+        this.socketLastSeen.delete(id);
       }
     }
     socketIds.add(socketId);
@@ -104,12 +131,15 @@ export class RoomManager {
     const entry = this.onlineUsers.get(token);
     if (!entry) return [];
     const live: Socket[] = [];
+    const now = Date.now();
     for (const id of Array.from(entry.socketIds)) {
       const s = this.io.sockets.sockets.get(id);
-      if (s && s.connected) {
+      const lastSeen = this.socketLastSeen.get(id) ?? now;
+      if (s && s.connected && !this.isBotSocket(s) && now - lastSeen <= 25000) {
         live.push(s);
       } else {
         entry.socketIds.delete(id);
+        this.socketLastSeen.delete(id);
       }
     }
     if (live.length === 0) {
@@ -312,8 +342,9 @@ export class RoomManager {
   }
 
   public registerSession(socket: Socket, token: string, name?: string) {
-    if (!token) return;
+    if (!token || this.isBotSocket(socket)) return;
     this.socketToToken.set(socket.id, token);
+    this.socketLastSeen.set(socket.id, Date.now());
     const cleanName = this.upsertOnlineUser(token, socket.id, name);
 
     const existingRoomId = this.playerToRoom.get(token);
@@ -353,6 +384,27 @@ export class RoomManager {
     });
     this.emitRoomSnapshot(room);
     this.broadcastOnlineUsers();
+  }
+
+  public recordHeartbeat(socket: Socket, token: string) {
+    if (!token || this.isBotSocket(socket)) return;
+    this.socketLastSeen.set(socket.id, Date.now());
+    if (!this.onlineUsers.has(token)) {
+      this.upsertOnlineUser(token, socket.id);
+      this.broadcastOnlineUsers();
+    }
+  }
+
+  public handleClientClosing(socket: Socket, token?: string) {
+    const resolvedToken = token || this.socketToToken.get(socket.id);
+    this.socketLastSeen.delete(socket.id);
+    if (!resolvedToken) return;
+    const entry = this.onlineUsers.get(resolvedToken);
+    if (entry) {
+      entry.socketIds.delete(socket.id);
+      this.getLiveSocketsForToken(resolvedToken);
+      this.broadcastOnlineUsers();
+    }
   }
 
   public updatePlayerName(socket: Socket, token: string, rawName: string) {
@@ -1145,6 +1197,7 @@ export class RoomManager {
   public handleDisconnect(socket: Socket) {
     const token = this.socketToToken.get(socket.id);
     this.socketToToken.delete(socket.id);
+    this.socketLastSeen.delete(socket.id);
     if (!token) return;
 
     const currentUser = this.onlineUsers.get(token);

@@ -34,8 +34,8 @@ const io = new Server(httpServer, {
     origin: allowedOrigins,
     methods: ["GET", "POST"],
   },
-  pingInterval: 10000,
-  pingTimeout: 10000,
+  pingInterval: 8000,
+  pingTimeout: 6000,
 });
 
 const roomManager = new RoomManager(io);
@@ -60,11 +60,20 @@ app.get("/health", (_req, res) => {
 io.on("connection", (socket) => {
   socket.on(
     "register_session",
-    (payload: { token: string; name?: string }) => {
-      if (!payload?.token) return;
+    (payload: { token: string; name?: string; isBot?: boolean }) => {
+      if (!payload?.token || payload.isBot) return;
       roomManager.registerSession(socket, payload.token, payload.name);
     }
   );
+
+  socket.on("presence_ping", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.recordHeartbeat(socket, payload.token);
+  });
+
+  socket.on("client_closing", (payload?: { token?: string }) => {
+    roomManager.handleClientClosing(socket, payload?.token);
+  });
 
   socket.on(
     "update_name",

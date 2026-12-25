@@ -11,6 +11,7 @@ export interface PlayerState {
   seat: 1 | 2;
   ready: boolean;
   connected: boolean;
+  wins: number;
   score: number;
   combo: number;
   maxCombo: number;
@@ -29,10 +30,11 @@ export interface RoomState {
   isPrivate: boolean;
   hostToken: string;
   mode: GameMode;
-  /** 0 = Random (1..9), 1..9 = Specific chosen level */
+  /** -1 = Sequential 1..9, 0 = Random (1..9), 1..9 = Specific chosen level */
   levelOption: number;
   /** Active level (1..9) for the current/upcoming match */
   level: number;
+  matchesPlayed: number;
   status: RoomStatus;
   rows: number;
   cols: number;
@@ -56,6 +58,7 @@ export interface PublicPlayerInfo {
   seat: 1 | 2;
   ready: boolean;
   connected: boolean;
+  wins: number;
   score: number;
   combo: number;
   maxCombo: number;
