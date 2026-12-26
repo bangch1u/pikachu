@@ -2045,8 +2045,8 @@ export const App: React.FC = () => {
         ======================================================================== */
         <div className="max-w-[1520px] mx-auto w-full px-3 sm:px-5 py-3 safe-landscape-pad desktop-one-screen flex items-center">
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-            {/* LEFT 6 COLS: Room Config & Player Slots */}
-            <div className="lg:col-span-6 bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col justify-between gap-3.5">
+            {/* CENTER 6 COLS (1st on mobile, middle on desktop): Room Config & Player Slots */}
+            <div className="order-1 lg:order-2 lg:col-span-6 bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col justify-between gap-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5c3110] pb-3.5">
                 <div className="flex items-center gap-3">
                   <ClassicLogo className="w-28" />
@@ -2374,8 +2374,8 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            {/* MIDDLE 3 COLS: Online Users Panel to invite directly */}
-            <div className="lg:col-span-3 min-h-[280px] lg:min-h-0">
+            {/* FAR RIGHT 3 COLS: Online Users Panel to invite directly */}
+            <div className="order-2 lg:order-3 lg:col-span-3 min-h-[280px] lg:min-h-0">
               <OnlineUsersPanel
                 users={onlineUsers}
                 myToken={playerToken}
@@ -2388,8 +2388,8 @@ export const App: React.FC = () => {
               />
             </div>
 
-            {/* RIGHT 3 COLS: Standalone Room Chat Block */}
-            <div className="lg:col-span-3 min-h-[300px] lg:min-h-0">
+            {/* FAR LEFT 3 COLS: Standalone Room Chat Block */}
+            <div className="order-3 lg:order-1 lg:col-span-3 min-h-[300px] lg:min-h-0">
               <RoomChat
                 messages={chatMessages}
                 myToken={playerToken}
