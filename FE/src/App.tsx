@@ -189,26 +189,23 @@ export const App: React.FC = () => {
   const [incomingInvite, setIncomingInvite] = useState<RoomInvitePayload | null>(null);
   const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
   const [chatOpen, setChatOpen] = useState<boolean>(false);
-  const [waitingTab, setWaitingTab] = useState<"setup" | "chat">("setup");
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
   const chatOpenRef = useRef(chatOpen);
-  const waitingTabRef = useRef(waitingTab);
   const roomStatusRef = useRef<string | null>(null);
   useEffect(() => {
     chatOpenRef.current = chatOpen;
   }, [chatOpen]);
   useEffect(() => {
-    waitingTabRef.current = waitingTab;
-  }, [waitingTab]);
-  useEffect(() => {
     roomStatusRef.current = room?.status ?? null;
+    if (room?.status === "waiting") {
+      setUnreadChatCount(0);
+    }
   }, [room?.status]);
   useEffect(() => {
     setChatMessages([]);
     setUnreadChatCount(0);
     setChatOpen(false);
-    setWaitingTab("setup");
   }, [room?.roomId]);
 
   // Offline Classic Pikachu state
@@ -499,9 +496,7 @@ export const App: React.FC = () => {
     socket.on("room_chat", (msg: RoomChatMessage) => {
       setChatMessages((prev) => [...prev.slice(-49), msg]);
       if (msg.senderToken !== playerToken) {
-        const isWaitingChatVisible =
-          roomStatusRef.current === "waiting" && waitingTabRef.current === "chat";
-        if (!chatOpenRef.current && !isWaitingChatVisible) {
+        if (roomStatusRef.current !== "waiting" && !chatOpenRef.current) {
           setUnreadChatCount((c) => Math.min(99, c + 1));
         }
       }
@@ -2046,12 +2041,12 @@ export const App: React.FC = () => {
 
       {!offlineGame && room && room.status === "waiting" ? (
         /* ========================================================================
-            2. PRIVATE ROOM WAITING LOBBY (2-COLUMN ZERO-SCROLL VINTAGE LAYOUT)
+            2. PRIVATE ROOM WAITING LOBBY (3-COLUMN ZERO-SCROLL VINTAGE LAYOUT)
         ======================================================================== */
-        <div className="max-w-6xl mx-auto w-full px-3 sm:px-5 py-3 safe-landscape-pad desktop-one-screen flex items-center">
-          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-            {/* LEFT 7 COLS: Room Config & Player Slots */}
-            <div className="lg:col-span-7 bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col justify-between gap-4">
+        <div className="max-w-[1520px] mx-auto w-full px-3 sm:px-5 py-3 safe-landscape-pad desktop-one-screen flex items-center">
+          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+            {/* LEFT 6 COLS: Room Config & Player Slots */}
+            <div className="lg:col-span-6 bg-[#281002]/90 border-2 border-[#9e621e] rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col justify-between gap-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5c3110] pb-3.5">
                 <div className="flex items-center gap-3">
                   <ClassicLogo className="w-28" />
@@ -2157,49 +2152,6 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Waiting Room Tabs: Setup vs Chat */}
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#1a0901]/80 border border-[#61330e]">
-                <button
-                  type="button"
-                  onClick={() => setWaitingTab("setup")}
-                  className={`py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
-                    waitingTab === "setup"
-                      ? "bg-[#ffd000] text-[#2b1102] shadow"
-                      : "text-amber-200/80 hover:text-amber-100"
-                  }`}
-                >
-                  Phòng Chờ ({room.players.length}/{room.maxPlayers})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWaitingTab("chat");
-                    setUnreadChatCount(0);
-                  }}
-                  className={`py-1.5 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                    waitingTab === "chat"
-                      ? "bg-[#ffd000] text-[#2b1102] shadow"
-                      : "text-amber-200/80 hover:text-amber-100"
-                  }`}
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Chat Phòng</span>
-                  {unreadChatCount > 0 && waitingTab !== "chat" && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px] font-black">
-                      {unreadChatCount}
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              {waitingTab === "chat" ? (
-                <RoomChat
-                  messages={chatMessages}
-                  myToken={playerToken}
-                  onSendMessage={handleSendRoomChat}
-                />
-              ) : (
-                <>
               {/* Room Capacity (2 vs 4 players) + Mode Switcher */}
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2">
@@ -2420,12 +2372,10 @@ export const App: React.FC = () => {
                   {me?.ready ? "Hủy Sẵn Sàng" : "SẴN SÀNG!"}
                 </button>
               )}
-                </>
-              )}
             </div>
 
-            {/* RIGHT 5 COLS: Full-height Online Users Panel to invite directly */}
-            <div className="lg:col-span-5 min-h-[300px] lg:min-h-0">
+            {/* MIDDLE 3 COLS: Online Users Panel to invite directly */}
+            <div className="lg:col-span-3 min-h-[280px] lg:min-h-0">
               <OnlineUsersPanel
                 users={onlineUsers}
                 myToken={playerToken}
@@ -2434,6 +2384,17 @@ export const App: React.FC = () => {
                 roomFull={room.players.length >= room.maxPlayers}
                 isConnected={isConnected}
                 onInvite={handleInvitePlayer}
+                fullHeight
+              />
+            </div>
+
+            {/* RIGHT 3 COLS: Standalone Room Chat Block */}
+            <div className="lg:col-span-3 min-h-[300px] lg:min-h-0">
+              <RoomChat
+                messages={chatMessages}
+                myToken={playerToken}
+                onSendMessage={handleSendRoomChat}
+                title="Chat Phòng Chờ"
                 fullHeight
               />
             </div>

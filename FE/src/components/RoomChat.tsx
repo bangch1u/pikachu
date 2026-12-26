@@ -17,10 +17,20 @@ interface RoomChatProps {
   onSendMessage: (message: string) => void;
   onClose?: () => void;
   compact?: boolean;
+  title?: string;
+  fullHeight?: boolean;
 }
 
 export const RoomChat: React.FC<RoomChatProps> = memo(
-  ({ messages, myToken, onSendMessage, onClose, compact = false }) => {
+  ({
+    messages,
+    myToken,
+    onSendMessage,
+    onClose,
+    compact = false,
+    title,
+    fullHeight = false,
+  }) => {
     const [input, setInput] = useState("");
     const lastSentRef = useRef(0);
     const listEndRef = useRef<HTMLDivElement | null>(null);
@@ -49,22 +59,28 @@ export const RoomChat: React.FC<RoomChatProps> = memo(
     return (
       <div
         className={`flex flex-col bg-[#1a0901]/95 border border-[#8c5219] rounded-2xl overflow-hidden shadow-xl ${
-          compact ? "h-60" : "h-72 sm:h-80"
+          fullHeight
+            ? "h-80 lg:h-full min-h-[300px]"
+            : compact
+            ? "h-60"
+            : "h-72 sm:h-80"
         }`}
       >
-        {onClose && (
-          <div className="flex items-center justify-between px-3 py-1.5 bg-[#2d1203] border-b border-[#61330e]">
+        {(onClose || title) && (
+          <div className="flex items-center justify-between px-3 py-2 bg-[#2d1203] border-b border-[#61330e] shrink-0">
             <span className="text-xs font-black text-[#ffd000] uppercase tracking-wider">
-              Chat Phòng Đấu
+              {title || "Chat Phòng Đấu"}
             </span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded-lg hover:bg-[#472006] text-amber-200 cursor-pointer"
-              title="Đóng chat"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1 rounded-lg hover:bg-[#472006] text-amber-200 cursor-pointer"
+                title="Đóng chat"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         )}
 
