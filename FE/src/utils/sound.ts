@@ -2,6 +2,7 @@ class SoundEffects {
   private ctx: AudioContext | null = null;
   private bgm: HTMLAudioElement | null = null;
   private unlockBound = false;
+  private voiceDucked = false;
   public muted = false;
   public bgmMuted = false;
 
@@ -18,10 +19,17 @@ class SoundEffects {
       const audio = new Audio("/audio/pikachu_bgm.mp3");
       audio.loop = true;
       audio.preload = "auto";
-      audio.volume = 0.4;
+      audio.volume = this.voiceDucked ? 0.14 : 0.4;
       this.bgm = audio;
     }
     return this.bgm;
+  }
+
+  public setVoiceDucking(ducked: boolean) {
+    this.voiceDucked = ducked;
+    if (this.bgm) {
+      this.bgm.volume = ducked ? 0.14 : 0.4;
+    }
   }
 
   /**

@@ -9,6 +9,8 @@ import {
   Loader2,
   LogOut,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   Music,
   Play,
@@ -64,6 +66,7 @@ import {
   RoomInvitePayload,
 } from "./types/game";
 import { sfx } from "./utils/sound";
+import { useVoiceChat } from "./hooks/useVoiceChat";
 
 const BACKEND_URL =
   (import.meta.env.VITE_BACKEND_URL as string | undefined)?.replace(/\/$/, "") ||
@@ -211,6 +214,31 @@ export const App: React.FC = () => {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  const voicePeerTokens = useMemo(() => {
+    if (!room) return [];
+    return room.players
+      .filter((p) => p.token !== playerToken && p.connected)
+      .map((p) => p.token);
+  }, [room, playerToken]);
+
+  const voice = useVoiceChat({
+    socketRef,
+    roomId: room?.roomId ?? null,
+    myToken: playerToken,
+    peerTokens: voicePeerTokens,
+    socketConnected: isConnected,
+  });
+
+  useEffect(() => {
+    sfx.setVoiceDucking(voice.micEnabled);
+  }, [voice.micEnabled]);
+
+  useEffect(() => {
+    if (voice.voiceError) {
+      showToast(voice.voiceError);
+    }
+  }, [voice.voiceError, showToast]);
 
   // Track exact visible viewport dimensions & fullscreen state
   useEffect(() => {
@@ -1116,6 +1144,9 @@ export const App: React.FC = () => {
                       mode={room.mode}
                       totalPairs={room.totalTiles / 2}
                       compact
+                      speakingTokens={voice.speakingTokens}
+                      peerMicStates={voice.peerMicStates}
+                      mutedPeers={voice.mutedPeers}
                     />
                   </div>
                 )
@@ -1196,6 +1227,26 @@ export const App: React.FC = () => {
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
+
+                {/* Voice Chat Mic (Mobile Landscape) */}
+                {!offlineGame && room && (
+                  <button
+                    type="button"
+                    onClick={voice.toggleMic}
+                    title={voice.micEnabled ? "Tắt Micro" : "Bật Micro (Voice Chat)"}
+                    className={`relative w-8 h-8 rounded-lg border flex items-center justify-center active:scale-95 ${
+                      voice.micEnabled
+                        ? "bg-lime-500/25 border-lime-400 text-lime-300"
+                        : "bg-[#ffd000]/15 border-[#ffd000]/45 text-[#ffd000]"
+                    }`}
+                  >
+                    {voice.micEnabled ? (
+                      <Mic className="w-4 h-4" />
+                    ) : (
+                      <MicOff className="w-4 h-4 opacity-70" />
+                    )}
+                  </button>
+                )}
 
                 {/* Background Music (Original Kawai 2003 BGM) */}
                 <button
@@ -1426,6 +1477,10 @@ export const App: React.FC = () => {
                       myToken={playerToken}
                       mode={room.mode}
                       totalPairs={room.totalTiles / 2}
+                      speakingTokens={voice.speakingTokens}
+                      peerMicStates={voice.peerMicStates}
+                      mutedPeers={voice.mutedPeers}
+                      onToggleMutePeer={voice.toggleMutePeer}
                     />
                     {room.mode === "dual" &&
                       room.players.length === 2 &&
@@ -1479,6 +1534,34 @@ export const App: React.FC = () => {
 
             {/* CLASSIC BOTTOM ACTION BAR (Matches screenshot: Tắt âm thanh | Đổi vị trí | Gợi ý | Xoay ngang | Chơi lại / Thoát) */}
             <div className="mt-0.5 flex flex-wrap items-center justify-center gap-4 sm:gap-8 py-1 select-none">
+              {/* Voice Chat Mic Toggle (Online Only) */}
+              {!offlineGame && room && (
+                <button
+                  type="button"
+                  onClick={voice.toggleMic}
+                  className={`group flex items-center gap-2 font-bold text-xs sm:text-base transition cursor-pointer ${
+                    voice.micEnabled
+                      ? "text-lime-400 hover:text-lime-300"
+                      : "text-[#d9a441] hover:text-[#ffd000]"
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-7 rounded-full border flex items-center justify-center group-hover:scale-110 transition ${
+                      voice.micEnabled
+                        ? "bg-lime-500/20 border-lime-400 text-lime-300"
+                        : "bg-[#ffd000]/15 border-[#ffd000]/40 text-[#ffd000]"
+                    }`}
+                  >
+                    {voice.micEnabled ? (
+                      <Mic className="w-4 h-4" />
+                    ) : (
+                      <MicOff className="w-4 h-4 opacity-75" />
+                    )}
+                  </span>
+                  <span>{voice.micEnabled ? "Đang bật Mic" : "Bật Mic"}</span>
+                </button>
+              )}
+
               {/* 0. Original Kawai 2003 Background Music Toggle */}
               <button
                 type="button"
@@ -1898,6 +1981,26 @@ export const App: React.FC = () => {
                     ) : (
                       <>
                         <Link2 className="w-3.5 h-3.5" /> Link mời
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={voice.toggleMic}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                      voice.micEnabled
+                        ? "bg-lime-500/25 border-lime-400 text-lime-300"
+                        : "bg-[#472006] hover:bg-[#5c2a09] border-[#8c5219] text-amber-200"
+                    }`}
+                    title={voice.micEnabled ? "Tắt Micro" : "Bật Micro (Voice Chat)"}
+                  >
+                    {voice.micEnabled ? (
+                      <>
+                        <Mic className="w-3.5 h-3.5" /> Mic Bật
+                      </>
+                    ) : (
+                      <>
+                        <MicOff className="w-3.5 h-3.5" /> Mic Tắt
                       </>
                     )}
                   </button>

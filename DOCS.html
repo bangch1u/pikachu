@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tài liệu Kỹ thuật &amp; Cơ chế Game Pikachu (Onet) Online</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --border: #e2e8f0;
+      --primary: #d97706;
+      --primary-soft: #fef3c7;
+      --primary-text: #92400e;
+      --accent: #0284c7;
+      --code-bg: #1e293b;
+      --code-text: #e2e8f0;
+      --inline-code-bg: #e2e8f0;
+      --inline-code-text: #0f172a;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    html.dark {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --border: #1f2937;
+      --primary: #f59e0b;
+      --primary-soft: rgba(245, 158, 11, 0.14);
+      --primary-text: #fcd34d;
+      --accent: #38bdf8;
+      --code-bg: #020617;
+      --code-text: #e2e8f0;
+      --inline-code-bg: #1e293b;
+      --inline-code-text: #fde68a;
+      --shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      font-size: 15.5px;
+    }
+
+    /* Layout */
+    .app-shell {
+      display: grid;
+      grid-template-columns: 290px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #f59e0b, #ea580c);
+      color: #fff;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(234, 88, 12, 0.3);
+    }
+
+    .brand-title {
+      font-size: 14.5px;
+      font-weight: 800;
+      line-height: 1.25;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      flex: 1;
+    }
+
+    .btn:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    .search-box {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .search-box:focus {
+      border-color: var(--primary);
+    }
+
+    .toc {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .toc a {
+      text-decoration: none;
+      color: var(--text-muted);
+      font-size: 13.2px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      transition: all 0.15s ease;
+      display: block;
+    }
+
+    .toc a.lvl-1 {
+      font-weight: 700;
+      color: var(--text);
+      margin-top: 6px;
+    }
+
+    .toc a.lvl-2 {
+      padding-left: 20px;
+      font-size: 12.7px;
+    }
+
+    .toc a:hover,
+    .toc a.active {
+      background: var(--primary-soft);
+      color: var(--primary-text);
+    }
+
+    /* Main Content */
+    .main {
+      padding: 36px 48px 80px;
+      max-width: 1020px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 32px;
+      margin-bottom: 28px;
+      box-shadow: var(--shadow);
+      border-top: 4px solid var(--primary);
+    }
+
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+      font-weight: 800;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--text-muted);
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 32px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    h2 {
+      margin: 0 0 16px;
+      font-size: 22px;
+      font-weight: 800;
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--border);
+      scroll-margin-top: 20px;
+    }
+
+    h3 {
+      margin: 24px 0 10px;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--primary);
+      scroll-margin-top: 20px;
+    }
+
+    p {
+      margin: 0 0 12px;
+    }
+
+    ul, ol {
+      margin: 0 0 14px;
+      padding-left: 22px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    code {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 0.87em;
+      background: var(--inline-code-bg);
+      color: var(--inline-code-text);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    pre {
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 16px 18px;
+      border-radius: 12px;
+      overflow-x: auto;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.55;
+      margin: 14px 0;
+    }
+
+    .mermaid-wrap {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin: 16px 0;
+      overflow-x: auto;
+      text-align: center;
+    }
+
+    .callout {
+      background: var(--primary-soft);
+      border-left: 4px solid var(--primary);
+      padding: 14px 18px;
+      border-radius: 0 10px 10px 0;
+      margin: 16px 0;
+      color: var(--text);
+    }
+
+    .callout strong {
+      color: var(--primary-text);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin: 14px 0;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-2);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .seat-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    .mobile-header {
+      display: none;
+    }
+
+    @media (max-width: 960px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        display: none;
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: 280px;
+        z-index: 50;
+      }
+      .sidebar.open {
+        display: flex;
+      }
+      .mobile-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        position: sticky;
+        top: 0;
+        z-index: 40;
+      }
+      .main {
+        padding: 20px 16px 60px;
+      }
+      section.card, .hero {
+        padding: 20px 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="mobile-header">
+    <strong>Pikachu Online Docs</strong>
+    <div style="display:flex; gap:8px;">
+      <button class="btn" onclick="toggleTheme()">Đổi giao diện</button>
+      <button class="btn" onclick="document.getElementById('sidebar').classList.toggle('open')">Mục lục</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-badge">P</div>
+        <div>
+          <div class="brand-title">Pikachu Online Docs</div>
+          <div class="brand-sub">Tài liệu kiến trúc &amp; cơ chế</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <button class="btn" onclick="toggleTheme()" id="themeBtn">Chế độ tối</button>
+        <button class="btn" onclick="window.print()">In / PDF</button>
+      </div>
+
+      <input type="text" class="search-box" id="tocSearch" placeholder="Tìm nhanh mục lục..." oninput="filterToc(this.value)" />
+
+      <nav class="toc" id="tocNav">
+        <a href="#sec-1" class="lvl-1">1. Tổng quan kiến trúc</a>
+        <a href="#sec-1-1" class="lvl-2">1.1. Mô hình Server-Authoritative</a>
+        <a href="#sec-1-2" class="lvl-2">1.2. Hai thể thức &amp; Quy mô 4 người</a>
+
+        <a href="#sec-2" class="lvl-1">2. Cấu trúc dữ liệu &amp; Thuật toán</a>
+        <a href="#sec-2-1" class="lvl-2">2.1. Ma trận viền 11×18</a>
+        <a href="#sec-2-2" class="lvl-2">2.2. Tìm đường 0-1 BFS</a>
+        <a href="#sec-2-3" class="lvl-2">2.3. Deadlock &amp; Fisher-Yates Shuffle</a>
+        <a href="#sec-2-4" class="lvl-2">2.4. Quy luật 9 màn chơi</a>
+
+        <a href="#sec-3" class="lvl-1">3. Kết nối mạng &amp; Online</a>
+        <a href="#sec-3-1" class="lvl-2">3.1. Cold-Start Render &amp; /health</a>
+        <a href="#sec-3-2" class="lvl-2">3.2. Token, Gộp tab &amp; Lọc Bot</a>
+        <a href="#sec-3-3" class="lvl-2">3.3. Heartbeat 8s &amp; Zombie 25s</a>
+        <a href="#sec-3-4" class="lvl-2">3.4. Trạng thái Online &amp; Mời đấu</a>
+
+        <a href="#sec-4" class="lvl-1">4. Phòng chơi &amp; Ghép trận</a>
+        <a href="#sec-4-1" class="lvl-2">4.1. Phòng riêng &amp; Lời mời</a>
+        <a href="#sec-4-2" class="lvl-2">4.2. Matchmaking &amp; Smart Timer 10s</a>
+        <a href="#sec-4-3" class="lvl-2">4.3. Reconnect 15s &amp; Chuyển Host</a>
+
+        <a href="#sec-5" class="lvl-1">5. Thi đấu Real-time &amp; Xếp hạng</a>
+        <a href="#sec-5-1" class="lvl-2">5.1. Xử lý tranh chấp Event Loop</a>
+        <a href="#sec-5-2" class="lvl-2">5.2. Điểm, Combo 4s &amp; Trợ giúp</a>
+        <a href="#sec-5-3" class="lvl-2">5.3. Live Leaderboard &amp; Tie-breakers</a>
+
+        <a href="#sec-6" class="lvl-1">6. Frontend, Đồ họa &amp; Mobile</a>
+        <a href="#sec-6-1" class="lvl-2">6.1. Sprite 320×400 &amp; SVG Laser</a>
+        <a href="#sec-6-2" class="lvl-2">6.2. Nhạc nền BGM &amp; Web Audio SFX</a>
+        <a href="#sec-6-3" class="lvl-2">6.3. Responsive &amp; Xoay ngang CSS 90°</a>
+
+        <a href="#sec-7" class="lvl-1">7. Bảng sự kiện &amp; Thư mục</a>
+        <a href="#sec-7-1" class="lvl-2">7.1. Sự kiện Client → Server</a>
+        <a href="#sec-7-2" class="lvl-2">7.2. Sự kiện Server → Client</a>
+        <a href="#sec-7-3" class="lvl-2">7.3. Cấu trúc thư mục</a>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <div class="hero">
+        <h1>Tài liệu Kỹ thuật &amp; Giải thích Cơ chế Game Pikachu (Onet) Online</h1>
+        <p>Tài liệu giải thích từ gốc tới ngọn cho người học lập trình web &amp; game real-time. Mọi số liệu, tên hàm, tên sự kiện và cấu trúc dữ liệu đều bám sát 100% mã nguồn thực tế trong <code>FE/</code> và <code>BE/</code>.</p>
+        <div class="pill-row">
+          <span class="pill">React 19 + Vite + Tailwind v4</span>
+          <span class="pill">Node.js + Express + Socket.IO</span>
+          <span class="pill">Server-Authoritative</span>
+          <span class="pill">0-1 BFS (tối đa 2 lần rẽ)</span>
+          <span class="pill">2–4 Người chơi Real-time</span>
+          <span class="pill">9 Màn chơi Cổ điển</span>
+        </div>
+      </div>
+
+      <!-- PHẦN 1 -->
+      <section class="card" id="sec-1">
+        <h2>1. Tổng quan kiến trúc hệ thống</h2>
+
+        <h3 id="sec-1-1">1.1. Mô hình Client – Server (Server-Authoritative)</h3>
+        <p>Game sử dụng mô hình <strong>Server-Authoritative</strong> (Server là nguồn chân lý duy nhất — <em>Single Source of Truth</em>):</p>
+        <ul>
+          <li><strong>Frontend (<code>FE/</code>, deploy trên Vercel)</strong>: React 19 + TypeScript + Vite + Tailwind CSS v4 + <code>socket.io-client</code>. Chịu trách nhiệm hiển thị giao diện, phát âm thanh, vẽ đường nối laser, bắt thao tác click/chạm và gửi yêu cầu lên Server. Khi chọn chế độ <strong>Luyện tập Offline (9 màn)</strong>, FE tự chạy engine cục bộ (<code>FE/src/engine/pikachu.ts</code>).</li>
+          <li><strong>Backend (<code>BE/</code>, deploy trên Render Free Tier)</strong>: Node.js + TypeScript + Express + Socket.IO (<code>BE/src/index.ts</code>, <code>BE/src/game/roomManager.ts</code>). Lưu trạng thái phòng, hàng đợi ghép trận và danh sách người dùng online <strong>trực tiếp trong RAM</strong> (dùng <code>Map</code> và <code>Set</code>) để đạt độ trễ thấp nhất mà không cần Redis hay Database ngoài ở giai đoạn MVP.</li>
+          <li><strong>Nguyên tắc chống gian lận</strong>: Toàn bộ logic quyết định thắng/thua, tính điểm, đếm ngược thời gian, kiểm tra đường nối hợp lệ, dồn ô và đảo bảng trong chế độ Online đều do Server thực hiện. Client không bao giờ được tự cộng điểm hay tự sửa bảng Online.</li>
+        </ul>
+
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+flowchart LR
+    subgraph Client["Frontend (Vercel - React + Vite)"]
+        UI["UI &amp; PikachuBoard (CSS Grid + SVG)"]
+        Sound["SoundEffects (BGM + Web Audio)"]
+        ClientSock["Socket.IO Client"]
+        LocalEngine["Engine Offline (9 Màn)"]
+    end
+
+    subgraph Server["Backend (Render - Node.js + Socket.IO)"]
+        HTTP["Express (/ , /health)"]
+        SockSrv["Socket.IO Server (ping 8s / timeout 6s)"]
+        RM["RoomManager (RAM State: Rooms, Queues, OnlineUsers)"]
+        SrvEngine["Engine Core (BFS, Gravity, Shuffle)"]
+    end
+
+    UI &lt;--&gt; ClientSock
+    UI --&gt; Sound
+    UI &lt;--&gt; LocalEngine
+    ClientSock &lt;--&gt;|"WebSocket / Polling"| SockSrv
+    ClientSock -.-&gt;|"GET /health (đánh thức Render)"| HTTP
+    SockSrv &lt;--&gt; RM
+    RM &lt;--&gt; SrvEngine
+          </pre>
+        </div>
+
+        <h3 id="sec-1-2">1.2. Hai thể thức thi đấu &amp; Quy mô phòng (2 hoặc 4 người)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Thể thức (<code>mode</code>)</th>
+                <th>Cơ chế bảng</th>
+                <th>Trải nghiệm &amp; Xung đột</th>
+                <th>Tối ưu băng thông khi ăn cặp</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>shared</code><br />(Chung 1 bảng)</td>
+                <td>Tất cả người chơi (2 hoặc 4) nhìn <strong>cùng 1 ma trận</strong> <code>room.sharedBoard</code>.</td>
+                <td>Ai click nhanh hơn ăn cặp đó; ô vừa ăn biến mất ngay trên màn hình của mọi người.</td>
+                <td>Server gửi <code>board</code> mới cho tất cả thành viên cùng tia sét có màu theo ghế của người ăn.</td>
+              </tr>
+              <tr>
+                <td><code>dual</code><br />(Bảng giống nhau)</td>
+                <td>Lúc bắt đầu, Server tạo 1 ma trận gốc rồi <strong>clone</strong> cho mỗi người 1 bản <code>player.board</code> giống hệt nhau.</td>
+                <td>Công bằng tuyệt đối. Ai xóa sạch bảng trước được <code>+500</code> điểm thưởng tốc độ, hoặc điểm cao hơn khi hết giờ thì thắng.</td>
+                <td>Server chỉ gửi <code>board</code> mới cho riêng người vừa ăn; các đối thủ khác chỉ nhận <code>board: null</code> + <code>% hoàn thành</code> và điểm mới.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>Tại sao giới hạn tối đa 4 người trên Render Free Tier?</strong><br />
+          Render Free Tier có 512 MB RAM và 0.1 vCPU chia sẻ. Với 4 người/phòng, số lượng kết nối đồng thời, tần suất broadcast <code>players_updated</code> và tính toán BFS/Shuffle trên bảng <code>9×16</code> vẫn giữ độ trễ mượt ở mức vài mili-giây mà không gây nghẽn Event Loop.
+        </div>
+      </section>
+
+      <!-- PHẦN 2 -->
+      <section class="card" id="sec-2">
+        <h2>2. Cấu trúc dữ liệu &amp; Thuật toán lõi Pikachu</h2>
+
+        <h3 id="sec-2-1">2.1. Ma trận có viền (Padded Matrix <code>11 × 18</code>)</h3>
+        <p>Bảng hiển thị thực tế có kích thước <code>DEFAULT_ROWS = 9</code> hàng × <code>DEFAULT_COLS = 16</code> cột = <strong>144 ô</strong> (tương ứng <strong>72 cặp</strong>, dùng 36 loại Pokemon ID <code>1..36</code>, mỗi loại xuất hiện 4 lần = 2 cặp).</p>
+        <p>Để đường nối có thể <strong>đi vòng ra mép ngoài</strong> bảng mà không cần viết code <code>if/else</code> kiểm tra tràn biên, ma trận được bọc thêm 1 lớp viền <code>0</code> xung quanh thành mảng 2 chiều <code>11 × 18</code>:</p>
+        <ul>
+          <li><strong>Hàng <code>0</code> và <code>10</code>, Cột <code>0</code> và <code>17</code></strong>: Toàn bộ mang giá trị <code>0</code> (viền trống).</li>
+          <li><strong>Vùng chơi bên trong</strong>: Hàng <code>1..9</code>, Cột <code>1..16</code>. Giá trị <code>0</code> là ô đã ăn, giá trị <code>1..36</code> là ID Pokemon.</li>
+        </ul>
+
+        <h3 id="sec-2-2">2.2. Thuật toán tìm đường <code>findPath(board, p1, p2)</code> — 0-1 BFS</h3>
+        <p>Luật Pikachu quy định 2 ô giống nhau nối được nếu có đường đi qua các ô <code>0</code> với <strong>tối đa 2 lần rẽ góc</strong> (tức tối đa <strong>3 đoạn thẳng</strong>). Game sử dụng <strong>0-1 BFS với hàng đợi hai đầu (Deque)</strong>:</p>
+        <ol>
+          <li><strong>Lọc nhanh</strong>: <code>p1</code>, <code>p2</code> phải nằm trong vùng chơi (<code>1..9</code>, <code>1..16</code>), khác tọa độ, khác <code>0</code> và cùng ID Pokemon.</li>
+          <li><strong>Mảng đánh dấu 3 chiều</strong>: <code>bestTurns[r][c][dir]</code> và <code>bestSteps[r][c][dir]</code> lưu số lần rẽ ít nhất và số bước ít nhất để tới ô <code>(r, c)</code> theo hướng <code>dir</code> (<code>0: Lên, 1: Phải, 2: Xuống, 3: Trái</code>).</li>
+          <li><strong>Cơ chế Deque (0-1 BFS)</strong>:
+            <ul>
+              <li>Cấm quay đầu 180° (<code>(dir + 2) % 4 === nextDir</code>).</li>
+              <li><strong>Đi thẳng</strong> (<code>nextDir === dir</code>): chi phí rẽ = 0 → đẩy vào <strong>đầu hàng đợi (<code>unshift</code>)</strong>.</li>
+              <li><strong>Rẽ 90°</strong> (<code>nextDir !== dir</code>): chi phí rẽ = 1 → nếu <code>nextTurns &lt;= 2</code>, đẩy vào <strong>cuối hàng đợi (<code>push</code>)</strong>.</li>
+            </ul>
+          </li>
+          <li><strong>Truy vết</strong>: Khi chạm <code>p2</code>, trả về mảng các điểm góc <code>Point[]</code> để Frontend vẽ các đoạn thẳng SVG sắc nét.</li>
+        </ol>
+
+        <h3 id="sec-2-3">2.3. Kiểm tra hết nước đi (Deadlock) &amp; Đảo bảng (Fisher-Yates)</h3>
+        <p>Sau mỗi lần ăn cặp và dồn ô, Server gọi <code>ensurePlayableBoard(board)</code>:</p>
+        <ul>
+          <li><code>findAnyValidPair(board)</code>: Gom tọa độ theo từng ID Pokemon, kiểm tra các cặp cùng ID bằng <code>findPath</code>. Chỉ cần tìm thấy <strong>1 cặp hợp lệ</strong> là dừng ngay (hàm này cũng phục vụ nút <strong>Gợi ý / Hint</strong>).</li>
+          <li>Nếu còn ô trên bảng mà không còn cặp nào nối được (<strong>Deadlock</strong>), hàm <code>shuffleBoardInPlace(board)</code> sẽ giữ nguyên vị trí các ô <code>0</code>, chỉ tráo các giá trị Pokemon còn lại bằng thuật toán <strong>Fisher-Yates Shuffle</strong> (thử tối đa <strong>60 lần</strong> cho tới khi có ít nhất 1 nước đi hợp lệ).</li>
+        </ul>
+
+        <h3 id="sec-2-4">2.4. Quy luật 9 màn chơi (<code>applyLevelGravity(board, level)</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Màn</th>
+                <th>Tên quy luật</th>
+                <th>Cách xử lý trên ma trận <code>9 × 16</code></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>1</strong></td><td>Đứng yên (Cổ điển)</td><td>Các ô còn lại giữ nguyên vị trí.</td></tr>
+              <tr><td><strong>2</strong></td><td>Rơi xuống dưới</td><td>Theo từng cột, gom ô khác <code>0</code> xếp từ hàng <code>9</code> ngược lên trên.</td></tr>
+              <tr><td><strong>3</strong></td><td>Trượt lên trên</td><td>Theo từng cột, gom ô khác <code>0</code> xếp từ hàng <code>1</code> xuống dưới.</td></tr>
+              <tr><td><strong>4</strong></td><td>Trượt sang trái</td><td>Theo từng hàng, gom ô khác <code>0</code> xếp từ cột <code>1</code> sang phải.</td></tr>
+              <tr><td><strong>5</strong></td><td>Trượt sang phải</td><td>Theo từng hàng, gom ô khác <code>0</code> xếp từ cột <code>16</code> sang trái.</td></tr>
+              <tr><td><strong>6</strong></td><td>Dồn vào giữa (Ngang)</td><td>Chia cột tại <code>midCol = 8</code>: nửa trái (<code>1..8</code>) dồn về cột <code>8</code>; nửa phải (<code>9..16</code>) dồn về cột <code>9</code>.</td></tr>
+              <tr><td><strong>7</strong></td><td>Tách ra 2 bên (Ngang)</td><td>Nửa trái (<code>1..8</code>) đẩy sát mép trái (từ cột <code>1</code>); nửa phải (<code>9..16</code>) đẩy sát mép phải (từ cột <code>16</code>).</td></tr>
+              <tr><td><strong>8</strong></td><td>Dồn vào giữa (Dọc)</td><td>Chia hàng tại <code>midRow = 5</code>: nửa trên (<code>1..5</code>) rơi xuống sát hàng <code>5</code>; nửa dưới (<code>6..9</code>) đẩy lên sát hàng <code>6</code>.</td></tr>
+              <tr><td><strong>9</strong></td><td>Tách ra trên – dưới (Dọc)</td><td>Nửa trên (<code>1..5</code>) đẩy sát mép trên (từ hàng <code>1</code>); nửa dưới (<code>6..9</code>) tụt sát mép dưới (từ hàng <code>9</code>).</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Khi chọn chế độ <strong>Đi từ 1–9 (<code>levelOption = 0</code>)</strong>, mỗi lần bấm <em>Đấu lại</em> (<code>request_rematch</code>), màn chơi tự tăng theo công thức <code>(matchesPlayed % 9) + 1</code>.</p>
+      </section>
+
+      <!-- PHẦN 3 -->
+      <section class="card" id="sec-3">
+        <h2>3. Kết nối mạng, Cold-Start &amp; Quản lý trạng thái Online</h2>
+
+        <h3 id="sec-3-1">3.1. Xử lý Cold-Start trên Render Free Tier</h3>
+        <p>Render Free Tier sẽ đưa Backend vào trạng thái ngủ (<em>spin down</em>) nếu không có HTTP traffic ~15 phút. Khi mở trang web, Frontend gọi song song HTTP <code>GET /health</code> để đánh thức container sớm nhất có thể trong khi Socket.IO kết nối. Socket.IO dùng <code>pingInterval: 8000</code> và <code>pingTimeout: 6000</code>.</p>
+
+        <h3 id="sec-3-2">3.2. Định danh Token, Gộp nhiều Tab &amp; Lọc Bot</h3>
+        <ul>
+          <li><strong>Token bền vững</strong>: <code>getOrCreatePlayerToken()</code> lưu <code>pikachu_player_token</code> trong <code>localStorage</code>. Khi kết nối, Client gửi <code>register_session</code> kèm <code>{ token, name }</code>.</li>
+          <li><strong>Gộp đa tab</strong>: Trên Backend (<code>RoomManager</code>), mỗi người trong <code>onlineUsers</code> được định danh bằng <code>token</code> và chứa <code>socketIds: Set&lt;string&gt;</code>. Nếu bạn mở 3 tab, cả 3 <code>socket.id</code> nằm chung 1 entry → <strong>chỉ tính là 1 người online</strong>.</li>
+          <li><strong>Lọc Bot / Prerender</strong>: Frontend kiểm tra <code>isAutomatedBotBrowser()</code> (<code>navigator.webdriver</code>, User-Agent bot, <code>visibilityState === 'prerender'</code>) để không kết nối socket. Backend cũng kiểm tra <code>BOT_UA_REGEX</code> khi nhận <code>register_session</code>.</li>
+        </ul>
+
+        <h3 id="sec-3-3">3.3. Heartbeat 8 giây, Dọn Zombie Socket &amp; Đóng tab tức thì</h3>
+        <ul>
+          <li><strong>Heartbeat</strong>: Mỗi <code>8000 ms</code>, Client gửi <code>presence_ping</code> để cập nhật <code>lastSeen</code>.</li>
+          <li><strong>Quét Zombie</strong>: Mỗi 8 giây, Server quét các socket đã biến mất khỏi <code>io.sockets.sockets</code> hoặc có <code>now - lastSeen &gt; 25000</code> (25 giây) để xóa khỏi <code>socketIds</code>.</li>
+          <li><strong>Đóng tab tức thì</strong>: Frontend lắng nghe <code>beforeunload</code> và <code>pagehide</code> để gửi ngay <code>client_closing</code>, giúp Server xóa trạng thái online ngay lập tức thay vì đợi hết timeout.</li>
+        </ul>
+
+        <h3 id="sec-3-4">3.4. Trạng thái Online &amp; Bộ lọc danh sách mời</h3>
+        <p>Mỗi user trong <code>onlineUsers</code> có trạng thái động: <code>idle</code> (Rảnh — có thể mời), <code>searching</code> (Đang tìm trận), <code>in_room</code> (Trong phòng chờ), hoặc <code>playing</code> (Đang thi đấu). Frontend luôn lọc bỏ chính <code>myToken</code> khỏi danh sách mời đấu.</p>
+      </section>
+
+      <!-- PHẦN 4 -->
+      <section class="card" id="sec-4">
+        <h2>4. Quản lý Phòng chơi, Ghép trận &amp; Vòng đời Trận đấu</h2>
+
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+stateDiagram-v2
+    [*] --&gt; waiting: create_room / find_match đủ người
+    waiting --&gt; countdown: Chủ phòng start_game (&gt;=2 người &amp; all ready) hoặc Auto-match
+    countdown --&gt; playing: Hết 3 giây (COUNTDOWN_SECONDS = 3)
+    playing --&gt; finished: Hết bảng (Dual) / Sạch bảng (Shared) / Hết 300s / Bỏ cuộc
+    finished --&gt; waiting: request_rematch (reset điểm, tăng màn nếu chọn 1-9)
+    waiting --&gt; [*]: Tất cả rời phòng
+    finished --&gt; [*]: Tất cả rời phòng
+          </pre>
+        </div>
+
+        <h3 id="sec-4-1">4.1. Phòng riêng (Private Room) &amp; Hệ thống Lời mời</h3>
+        <p>Khi tạo phòng (<code>create_room</code>), Server sinh mã 6 ký tự, gán <code>hostToken</code> (ghế 1, mặc định <code>ready = true</code>). Chủ phòng có quyền đổi <code>mode</code>, <code>maxPlayers</code> (<code>2 | 4</code>), và <code>levelOption</code> (<code>0..9</code>); mỗi lần đổi sẽ reset <code>ready = false</code> của các thành viên khác. Lời mời (<code>invite_player</code>) chỉ gửi được tới người <code>idle</code> và có chống spam cooldown <code>4000 ms</code>.</p>
+
+        <h3 id="sec-4-2">4.2. Hàng đợi Ghép trận &amp; Smart Timer 10 giây</h3>
+        <p>Server có 4 hàng đợi độc lập: <code>shared_2</code>, <code>dual_2</code>, <code>shared_4</code>, <code>dual_4</code>.</p>
+        <ul>
+          <li><strong>Phòng 2 người</strong>: Đủ 2 người là ghép ngay lập tức.</li>
+          <li><strong>Phòng 4 người</strong>: Đủ 4 người là vào ngay. Nếu mới có <strong>2 hoặc 3 người</strong>, Server bật bộ đếm <strong>Smart Timer <code>MULTIPLAYER_QUEUE_WAIT_MS = 10000</code> ms (10 giây)</strong> và gửi <code>waitRemainingSeconds</code> về Client. Hết 10 giây, trận đấu tự động bắt đầu với 2 hoặc 3 người hiện có mà không bắt chờ vô hạn.</li>
+        </ul>
+
+        <h3 id="sec-4-3">4.3. Ngắt kết nối giữa trận (Reconnect Grace 15s) &amp; Chuyển Host</h3>
+        <p>Nếu người chơi rớt mạng giữa trận (<code>countdown</code> hoặc <code>playing</code>), Server giữ chỗ trong <code>RECONNECT_GRACE_MS = 15000</code> ms (15 giây) và báo <code>opponent_connection</code>. Nếu kết nối lại kịp trong 15s, họ nhận lại <code>room_snapshot</code> và chơi tiếp; quá 15s sẽ bị xử thua/loại. Nếu chủ phòng rời phòng khi ở <code>waiting</code>/<code>finished</code>, quyền Host tự chuyển sang người chơi có số ghế nhỏ nhất tiếp theo.</p>
+      </section>
+
+      <!-- PHẦN 5 -->
+      <section class="card" id="sec-5">
+        <h2>5. Cơ chế thi đấu Real-time, Chống gian lận &amp; Xếp hạng</h2>
+
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+sequenceDiagram
+    participant P1 as Người chơi 1 (FE)
+    participant S as Server (RoomManager + Engine)
+    participant P2 as Người chơi 2..N (FE)
+
+    P1-&gt;&gt;S: try_match { roomId, p1, p2 }
+    Note over S: 1. Kiểm tra status === "playing"&lt;br/&gt;2. Lấy board (sharedBoard hoặc P1.board)&lt;br/&gt;3. Kiểm tra 2 ô tồn tại &amp; cùng ID&lt;br/&gt;4. Chạy findPath(board, p1, p2)
+    alt Hợp lệ
+        Note over S: 5. Xóa 2 ô = 0 (Atomic trên Event Loop)&lt;br/&gt;6. applyLevelGravity(board, level)&lt;br/&gt;7. ensurePlayableBoard(board)&lt;br/&gt;8. Tính Combo (&lt;= 4000ms) &amp; Điểm
+        S--&gt;&gt;P1: match_success (board mới, path, score, players)
+        S--&gt;&gt;P2: match_success (Shared: board mới / Dual: board=null, players)
+    else Không hợp lệ / Chậm tay hơn (ô đã = 0)
+        S--&gt;&gt;P1: match_rejected { reason }
+    end
+          </pre>
+        </div>
+
+        <h3 id="sec-5-1">5.1. Giải quyết xung đột khi 2 người click cùng lúc (Chế độ <code>shared</code>)</h3>
+        <p>Vì <strong>Node.js chạy đơn luồng (Single-threaded Event Loop)</strong>, các gói tin <code>try_match</code> được xử lý tuần tự từng gói một. Gói của người click nhanh hơn đến trước → 2 ô bị gán thành <code>0</code> và dồn bảng ngay lập tức. Gói của người đến sau vài mili-giây sẽ thấy ô đã thành <code>0</code> và bị từ chối bằng <code>match_rejected</code>.</p>
+
+        <h3 id="sec-5-2">5.2. Luật tính điểm, Combo 4 giây &amp; Trợ giúp</h3>
+        <ul>
+          <li><strong>Thời lượng</strong>: <code>MATCH_DURATION_SECONDS = 300</code> giây (5 phút), đếm hoàn toàn trên Server qua <code>timer_tick</code>.</li>
+          <li><strong>Combo &amp; Điểm Online</strong>: Ăn cặp tiếp theo trong vòng <code>COMBO_WINDOW_MS = 4000</code> ms sẽ tăng Combo (tối đa <code>x10</code>). Điểm mỗi cặp: <code>100 + (combo - 1) * 25</code> (tối đa 325 điểm/cặp). Ở chế độ <code>dual</code>, người đầu tiên dọn sạch bảng nhận thêm <code>+500</code> điểm.</li>
+          <li><strong>Trợ giúp Online</strong>: <code>hintsLeft = 3</code> lượt gợi ý/trận; <code>shufflesLeft = 2</code> lượt đảo bảng chủ động (chỉ dùng ở chế độ <code>dual</code>, tốn <strong>50 điểm</strong> và reset <code>combo</code> về <code>0</code>).</li>
+          <li><strong>Offline</strong>: Điểm mỗi cặp <code>10 + (combo - 1) * 5</code>, có 5 gợi ý và 10 lượt đảo bảng miễn phí.</li>
+        </ul>
+
+        <h3 id="sec-5-3">5.3. Thuật toán Bảng xếp hạng Real-time (5 Tie-breakers)</h3>
+        <p>Cả Backend (<code>determineRankedWinner</code>) và Frontend (<code>sortPlayersByRank</code> trong <code>LiveLeaderboard.tsx</code>) sắp xếp thứ hạng 2–4 người theo đúng 5 tiêu chí ưu tiên từ trên xuống:</p>
+        <ol>
+          <li><strong><code>score</code></strong>: Điểm số cao hơn xếp trên.</li>
+          <li><strong><code>remainingTiles</code></strong>: Số ô còn lại ít hơn xếp trên.</li>
+          <li><strong><code>pairsMatched</code></strong>: Tổng số cặp đã ăn nhiều hơn xếp trên.</li>
+          <li><strong><code>maxCombo</code></strong>: Combo cao nhất đạt được lớn hơn xếp trên.</li>
+          <li><strong><code>seat</code></strong>: Số ghế (<code>1..4</code>) nhỏ hơn xếp trên.</li>
+        </ol>
+      </section>
+
+      <!-- PHẦN 6 -->
+      <section class="card" id="sec-6">
+        <h2>6. Giao diện Frontend, Đồ họa, Âm thanh &amp; Xoay ngang Mobile</h2>
+
+        <h3 id="sec-6-1">6.1. Sprite 320×400 (EPX Scale4x) &amp; Bảng CSS Grid + SVG Laser</h3>
+        <ul>
+          <li><strong>Sprite Pokemon</strong>: 36 ảnh tại <code>FE/public/pokemon/1.png..36.png</code> được phóng nét từ bản Kawai 2003 lên <code>320×400</code> bằng <strong>EPX Scale4x + UnsharpMask</strong>, giữ nguyên 100% màu sắc và hình dáng gốc.</li>
+          <li><strong>Hệ tọa độ &amp; Màu tia sét</strong>: Bảng dùng kích thước logic <code>CELL_W = 80</code>, <code>CELL_H = 100</code>, <code>GUTTER = 28</code>. Ô dùng CSS Grid, đường nối dùng SVG Overlay với màu riêng cho từng người chơi:
+            <br />
+            <span class="seat-dot" style="background:#ef4444"></span>Bản thân: Đỏ ·
+            <span class="seat-dot" style="background:#f97316"></span>Ghế 1: Cam ·
+            <span class="seat-dot" style="background:#0ea5e9"></span>Ghế 2: Xanh dương ·
+            <span class="seat-dot" style="background:#10b981"></span>Ghế 3: Xanh ngọc ·
+            <span class="seat-dot" style="background:#d946ef"></span>Ghế 4: Tím hồng.
+          </li>
+        </ul>
+
+        <h3 id="sec-6-2">6.2. Nhạc nền gốc (BGM) &amp; Hiệu ứng âm thanh Web Audio API</h3>
+        <p>Quản lý trong <code>FE/src/utils/sound.ts</code>: Nhạc nền <code>pikachu_bgm.mp3</code> (<code>loop = true</code>, <code>volume = 0.4</code>) tự động mở khóa Autoplay ở lần chạm/click đầu tiên (<code>pointerdown</code>/<code>touchstart</code>/<code>keydown</code>) và tự tạm dừng khi ẩn tab (<code>visibilitychange</code>). Toàn bộ SFX (<code>select</code>, <code>match</code>, <code>opponentMatch</code>, <code>error</code>, <code>shuffle</code>, <code>tick</code>, <code>invite</code>, <code>victory</code>, <code>defeat</code>) được tổng hợp trực tiếp bằng <strong>Web Audio API</strong> nên phát tức thì không độ trễ.</p>
+
+        <h3 id="sec-6-3">6.3. Responsive 1 màn hình &amp; Xoay ngang Mobile không cần Auto-Rotate</h3>
+        <p>Trên Desktop (<code>≥ 1024px</code>), sảnh chính chia 3 cột vừa khít <code>100dvh</code> không cần cuộn. Trên điện thoại, nút <strong>"Xoay ngang"</strong> kích hoạt class <code>forced-landscape-stage</code> (<code>width: 100dvh; height: 100dvw; transform: rotate(90deg)</code>), giúp game xoay ngang ngay lập tức trên iOS/Android kể cả khi người dùng đang tắt Auto-Rotate hệ thống.</p>
+      </section>
+
+      <!-- PHẦN 7 -->
+      <section class="card" id="sec-7">
+        <h2>7. Bảng tra cứu toàn bộ sự kiện Socket.IO &amp; Cấu trúc thư mục</h2>
+
+        <h3 id="sec-7-1">7.1. Sự kiện Client → Server</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tên sự kiện</th><th>Payload chính</th><th>Mục đích</th></tr></thead>
+            <tbody>
+              <tr><td><code>register_session</code></td><td><code>{ token, name }</code></td><td>Đăng ký hoặc khôi phục phiên theo <code>token</code>.</td></tr>
+              <tr><td><code>presence_ping</code></td><td><code>{ token }</code></td><td>Heartbeat mỗi 8 giây giữ trạng thái Online.</td></tr>
+              <tr><td><code>client_closing</code></td><td><code>{ token }</code></td><td>Báo đóng tab tức thì qua <code>beforeunload</code>/<code>pagehide</code>.</td></tr>
+              <tr><td><code>update_name</code></td><td><code>{ name }</code></td><td>Đổi tên hiển thị.</td></tr>
+              <tr><td><code>invite_player</code></td><td><code>{ targetToken, roomId }</code></td><td>Gửi lời mời vào phòng (cooldown 4s).</td></tr>
+              <tr><td><code>decline_invite</code></td><td><code>{ fromToken, roomId }</code></td><td>Từ chối lời mời.</td></tr>
+              <tr><td><code>create_room</code></td><td><code>{ mode, levelOption?, maxPlayers? }</code></td><td>Tạo phòng riêng mã 6 ký tự.</td></tr>
+              <tr><td><code>join_room</code></td><td><code>{ roomId }</code></td><td>Vào phòng bằng mã hoặc chấp nhận lời mời.</td></tr>
+              <tr><td><code>set_room_mode</code> / <code>set_room_max_players</code> / <code>set_room_level</code></td><td><code>{ roomId, ... }</code></td><td>Chủ phòng đổi thể thức, số người (2/4) hoặc màn (0..9).</td></tr>
+              <tr><td><code>toggle_ready</code> / <code>start_game</code></td><td><code>{ roomId }</code></td><td>Bật/tắt sẵn sàng và bắt đầu trận.</td></tr>
+              <tr><td><code>find_match</code> / <code>cancel_find_match</code></td><td><code>{ mode, levelOption?, maxPlayers? }</code></td><td>Vào hoặc rời hàng đợi ghép trận tự động.</td></tr>
+              <tr><td><code>try_match</code></td><td><code>{ roomId, p1, p2 }</code></td><td>Gửi yêu cầu ăn cặp 2 ô lên Server xác thực.</td></tr>
+              <tr><td><code>request_hint</code> / <code>request_shuffle</code></td><td><code>{ roomId }</code></td><td>Xin gợi ý (3 lần) hoặc đảo bảng ở <code>dual</code> (-50đ).</td></tr>
+              <tr><td><code>request_rematch</code> / <code>leave_room</code></td><td><code>{ roomId }</code></td><td>Đấu lại hoặc rời phòng.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-7-2">7.2. Sự kiện Server → Client</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tên sự kiện</th><th>Đối tượng nhận</th><th>Ý nghĩa</th></tr></thead>
+            <tbody>
+              <tr><td><code>online_users</code></td><td>Toàn bộ người chơi</td><td>Danh sách người dùng online &amp; trạng thái.</td></tr>
+              <tr><td><code>room_invite</code> / <code>invite_sent</code> / <code>invite_declined</code></td><td>Người được mời / Người mời</td><td>Luồng thông báo mời đấu.</td></tr>
+              <tr><td><code>matchmaking_status</code></td><td>Người đang tìm trận</td><td>Số người đang chờ &amp; <code>waitRemainingSeconds</code> (10s).</td></tr>
+              <tr><td><code>room_snapshot</code></td><td>Thành viên phòng</td><td>Ảnh chụp trạng thái phòng, danh sách người chơi &amp; bảng.</td></tr>
+              <tr><td><code>countdown_tick</code> / <code>timer_tick</code></td><td>Cả phòng</td><td>Đếm ngược 3s đầu trận &amp; đồng hồ 300s trong trận.</td></tr>
+              <tr><td><code>match_success</code> / <code>match_rejected</code></td><td>Cả phòng / Người click sai</td><td>Kết quả ăn cặp, tia sét <code>path</code>, điểm số &amp; bảng mới.</td></tr>
+              <tr><td><code>hint_result</code> / <code>manual_shuffle_done</code></td><td>Người yêu cầu</td><td>Kết quả gợi ý hoặc bảng mới sau khi đảo.</td></tr>
+              <tr><td><code>players_updated</code></td><td>Cả phòng</td><td>Cập nhật nhanh Bảng xếp hạng Real-time.</td></tr>
+              <tr><td><code>opponent_connection</code></td><td>Cả phòng</td><td>Báo mất kết nối (grace 15s) hoặc đã kết nối lại.</td></tr>
+              <tr><td><code>game_over</code> / <code>action_error</code></td><td>Cả phòng / Người gửi lệnh</td><td>Kết thúc trận kèm bảng xếp hạng cuối cùng hoặc lỗi.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-7-3">7.3. Cấu trúc thư mục dự án</h3>
+        <pre>18.pikachu/
+├── DOCS.html                             # Tài liệu trực quan một file (tệp này)
+├── DOCS.md                               # Tài liệu Markdown gốc
+├── README.md                             # Hướng dẫn cài đặt &amp; deploy nhanh
+├── BE/
+│   ├── render.yaml                       # Cấu hình deploy Render
+│   └── src/
+│       ├── index.ts                      # Express, CORS, Socket.IO &amp; event handlers
+│       ├── engine/pikachu.ts             # Ma trận 11x18, 0-1 BFS, Gravity 9 màn, Shuffle
+│       └── game/
+│           ├── types.ts                  # Kiểu dữ liệu phòng, người chơi, sự kiện
+│           └── roomManager.ts            # Online, Matchmaking 2p/4p, Phòng, Thi đấu
+└── FE/
+    ├── index.html                        # Viewport mobile &amp; Google Fonts
+    ├── vercel.json                       # SPA rewrite trên Vercel
+    ├── public/
+    │   ├── pikachu_bgm.mp3               # Nhạc nền Pikachu cổ điển
+    │   └── pokemon/1.png ... 36.png      # 36 sprite Pokemon 320x400 (EPX Scale4x)
+    └── src/
+        ├── App.tsx                       # Sảnh, Phòng chờ, Thi đấu, Offline &amp; Socket logic
+        ├── index.css                     # Nền gỗ, Responsive 1-screen &amp; Xoay ngang CSS 90°
+        ├── types/game.ts                 # Kiểu dữ liệu FE &amp; hiệu ứng tia sét
+        ├── engine/pikachu.ts             # Engine Offline 9 màn
+        ├── utils/
+        │   ├── pokemon.ts                # Ánh xạ ID 1..36 sang ảnh
+        │   └── sound.ts                  # BGM + Web Audio API SFX
+        └── components/
+            ├── PikachuBoard.tsx          # CSS Grid + SVG Laser nhiều màu
+            ├── LiveLeaderboard.tsx       # Bảng xếp hạng Real-time
+            ├── OnlineUsersPanel.tsx      # Danh sách Online &amp; Mời đấu
+            ├── LevelSelector.tsx         # Bộ chọn Màn 1-9 &amp; đi từ 1→9
+            ├── OpponentMiniBoard.tsx     # Bảng thu nhỏ đối thủ (1v1 Dual)
+            └── ClassicLogo.tsx           # Logo Pikachu cổ điển</pre>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    function renderMermaid(theme) {
+      if (!window.mermaid) return;
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: theme === "dark" ? "dark" : "default",
+        securityLevel: "loose"
+      });
+      document.querySelectorAll(".mermaid").forEach((el) => {
+        if (!el.dataset.raw) {
+          el.dataset.raw = el.textContent;
+        }
+        el.removeAttribute("data-processed");
+        el.textContent = el.dataset.raw;
+      });
+      mermaid.run();
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle("dark");
+      localStorage.setItem("pikachu_docs_theme", isDark ? "dark" : "light");
+      const btn = document.getElementById("themeBtn");
+      if (btn) btn.textContent = isDark ? "Chế độ sáng" : "Chế độ tối";
+      renderMermaid(isDark ? "dark" : "light");
+    }
+
+    function filterToc(query) {
+      const q = query.trim().toLowerCase();
+      document.querySelectorAll("#tocNav a").forEach((a) => {
+        a.style.display = !q || a.textContent.toLowerCase().includes(q) ? "block" : "none";
+      });
+    }
+
+    // Close mobile sidebar on link click & highlight active section
+    const tocLinks = Array.from(document.querySelectorAll("#tocNav a"));
+    tocLinks.forEach((link) => {
+      link.addEventListener("click", () => {
+        document.getElementById("sidebar").classList.remove("open");
+      });
+    });
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = entry.target.getAttribute("id");
+            tocLinks.forEach((a) => {
+              a.classList.toggle("active", a.getAttribute("href") === "#" + id);
+            });
+          }
+        });
+      },
+      { rootMargin: "-15% 0px -75% 0px" }
+    );
+
+    document.querySelectorAll("section[id], h3[id]").forEach((el) => observer.observe(el));
+
+    // Init theme
+    const savedTheme = localStorage.getItem("pikachu_docs_theme");
+    if (savedTheme === "dark") {
+      document.documentElement.classList.add("dark");
+      const btn = document.getElementById("themeBtn");
+      if (btn) btn.textContent = "Chế độ sáng";
+    }
+    window.addEventListener("DOMContentLoaded", () => {
+      renderMermaid(document.documentElement.classList.contains("dark") ? "dark" : "light");
+    });
+  </script>
+</body>
+</html>

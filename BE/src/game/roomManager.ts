@@ -1478,4 +1478,33 @@ export class RoomManager {
     const roomId = this.playerToRoom.get(token);
     return roomId ? this.rooms.get(roomId) : undefined;
   }
+
+  public relayVoiceSignal(
+    fromToken: string,
+    targetToken: string,
+    event: "voice_offer" | "voice_answer" | "voice_ice_candidate",
+    payload: Record<string, unknown>
+  ) {
+    const room = this.getRoomByToken(fromToken);
+    if (!room) return;
+    if (this.playerToRoom.get(targetToken) !== room.roomId) return;
+
+    const targetPlayer = room.players.find((p) => p.token === targetToken);
+    if (!targetPlayer || !targetPlayer.connected) return;
+
+    this.io.to(targetPlayer.socketId).emit(event, {
+      fromToken,
+      ...payload,
+    });
+  }
+
+  public broadcastVoiceState(fromToken: string, micEnabled: boolean) {
+    const room = this.getRoomByToken(fromToken);
+    if (!room) return;
+
+    this.io.to(room.roomId).emit("voice_peer_state", {
+      token: fromToken,
+      micEnabled: Boolean(micEnabled),
+    });
+  }
 }

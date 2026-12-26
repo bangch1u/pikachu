@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Crown, Trophy } from "lucide-react";
+import { Crown, Mic, Trophy, VolumeX } from "lucide-react";
 import { GameMode, PlayerSeat, PublicPlayerInfo } from "../types/game";
 
 interface LiveLeaderboardProps {
@@ -8,6 +8,10 @@ interface LiveLeaderboardProps {
   mode: GameMode;
   totalPairs?: number;
   compact?: boolean;
+  speakingTokens?: Record<string, boolean>;
+  peerMicStates?: Record<string, boolean>;
+  mutedPeers?: Record<string, boolean>;
+  onToggleMutePeer?: (token: string) => void;
 }
 
 export function sortPlayersByRank(players: PublicPlayerInfo[]): PublicPlayerInfo[] {
@@ -71,6 +75,10 @@ export const LiveLeaderboard: React.FC<LiveLeaderboardProps> = ({
   mode,
   totalPairs = 72,
   compact = false,
+  speakingTokens = {},
+  peerMicStates = {},
+  mutedPeers = {},
+  onToggleMutePeer,
 }) => {
   const ranked = useMemo(() => sortPlayersByRank(players), [players]);
 
@@ -168,13 +176,40 @@ export const LiveLeaderboard: React.FC<LiveLeaderboardProps> = ({
                   >
                     {p.name}
                   </span>
+                  {speakingTokens[p.token] ? (
+                    <Mic className="w-3 h-3 text-lime-400 animate-pulse shrink-0" />
+                  ) : (
+                    peerMicStates[p.token] && (
+                      <Mic className="w-3 h-3 text-emerald-400/70 shrink-0" />
+                    )
+                  )}
                 </div>
 
-                <span
-                  className={`font-arcade text-sm font-bold leading-none shrink-0 ${accent.text}`}
-                >
-                  {p.score}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {!isMe && onToggleMutePeer && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleMutePeer(p.token)}
+                      title={
+                        mutedPeers[p.token]
+                          ? "Bật tiếng người chơi này"
+                          : "Tắt tiếng người chơi này"
+                      }
+                      className={`p-0.5 rounded transition cursor-pointer ${
+                        mutedPeers[p.token]
+                          ? "text-red-400 bg-red-950/60"
+                          : "text-[#b88635] hover:text-[#ffd000]"
+                      }`}
+                    >
+                      <VolumeX className="w-3 h-3" />
+                    </button>
+                  )}
+                  <span
+                    className={`font-arcade text-sm font-bold leading-none ${accent.text}`}
+                  >
+                    {p.score}
+                  </span>
+                </div>
               </div>
 
               <div className="mt-1 flex items-center justify-between text-[10px] text-[#c7953b]">

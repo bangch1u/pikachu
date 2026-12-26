@@ -239,6 +239,53 @@ io.on("connection", (socket) => {
     roomManager.leaveCurrentRoom(socket, payload.token);
   });
 
+  socket.on(
+    "voice_offer",
+    (payload: { token: string; targetToken: string; sdp: unknown }) => {
+      if (!payload?.token || !payload?.targetToken || !payload?.sdp) return;
+      roomManager.relayVoiceSignal(
+        payload.token,
+        payload.targetToken,
+        "voice_offer",
+        { sdp: payload.sdp }
+      );
+    }
+  );
+
+  socket.on(
+    "voice_answer",
+    (payload: { token: string; targetToken: string; sdp: unknown }) => {
+      if (!payload?.token || !payload?.targetToken || !payload?.sdp) return;
+      roomManager.relayVoiceSignal(
+        payload.token,
+        payload.targetToken,
+        "voice_answer",
+        { sdp: payload.sdp }
+      );
+    }
+  );
+
+  socket.on(
+    "voice_ice_candidate",
+    (payload: { token: string; targetToken: string; candidate: unknown }) => {
+      if (!payload?.token || !payload?.targetToken || !payload?.candidate) return;
+      roomManager.relayVoiceSignal(
+        payload.token,
+        payload.targetToken,
+        "voice_ice_candidate",
+        { candidate: payload.candidate }
+      );
+    }
+  );
+
+  socket.on(
+    "voice_state",
+    (payload: { token: string; micEnabled: boolean }) => {
+      if (!payload?.token) return;
+      roomManager.broadcastVoiceState(payload.token, payload.micEnabled);
+    }
+  );
+
   socket.on("disconnect", () => {
     roomManager.handleDisconnect(socket);
   });
