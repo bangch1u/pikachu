@@ -1535,4 +1535,20 @@ export class RoomManager {
       micEnabled: Boolean(micEnabled),
     });
   }
+
+  public broadcastVoiceReady(fromToken: string) {
+    const room = this.getRoomByToken(fromToken);
+    if (!room) return;
+
+    const sender = room.players.find((p) => p.token === fromToken);
+    if (!sender) return;
+
+    for (const p of room.players) {
+      if (p.token !== fromToken && p.connected) {
+        this.io.to(p.socketId).emit("voice_peer_ready", {
+          fromToken,
+        });
+      }
+    }
+  }
 }

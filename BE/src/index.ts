@@ -241,39 +241,54 @@ io.on("connection", (socket) => {
 
   socket.on(
     "voice_offer",
-    (payload: { token: string; targetToken: string; sdp: unknown }) => {
+    (payload: {
+      token: string;
+      targetToken: string;
+      sdp: unknown;
+      offerId?: string;
+    }) => {
       if (!payload?.token || !payload?.targetToken || !payload?.sdp) return;
       roomManager.relayVoiceSignal(
         payload.token,
         payload.targetToken,
         "voice_offer",
-        { sdp: payload.sdp }
+        { sdp: payload.sdp, offerId: payload.offerId }
       );
     }
   );
 
   socket.on(
     "voice_answer",
-    (payload: { token: string; targetToken: string; sdp: unknown }) => {
+    (payload: {
+      token: string;
+      targetToken: string;
+      sdp: unknown;
+      offerId?: string;
+    }) => {
       if (!payload?.token || !payload?.targetToken || !payload?.sdp) return;
       roomManager.relayVoiceSignal(
         payload.token,
         payload.targetToken,
         "voice_answer",
-        { sdp: payload.sdp }
+        { sdp: payload.sdp, offerId: payload.offerId }
       );
     }
   );
 
   socket.on(
     "voice_ice_candidate",
-    (payload: { token: string; targetToken: string; candidate: unknown }) => {
+    (payload: {
+      token: string;
+      targetToken: string;
+      candidate: unknown;
+      offerId?: string;
+    }) => {
       if (!payload?.token || !payload?.targetToken || !payload?.candidate) return;
       roomManager.relayVoiceSignal(
         payload.token,
         payload.targetToken,
         "voice_ice_candidate",
-        { candidate: payload.candidate }
+        { candidate: payload.candidate, offerId: payload.offerId }
       );
     }
   );
@@ -285,6 +300,11 @@ io.on("connection", (socket) => {
       roomManager.broadcastVoiceState(payload.token, payload.micEnabled);
     }
   );
+
+  socket.on("voice_ready", (payload: { token: string }) => {
+    if (!payload?.token) return;
+    roomManager.broadcastVoiceReady(payload.token);
+  });
 
   socket.on(
     "room_chat",

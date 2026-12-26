@@ -105,9 +105,16 @@ export const LiveLeaderboard: React.FC<LiveLeaderboardProps> = ({
                 className={`px-1.5 py-0.5 rounded border ${accent.row}`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[9px] font-black text-amber-100 truncate">
-                    <span className="text-[#ffd000] mr-0.5">#{idx + 1}</span>
-                    {p.name}
+                  <span className="text-[9px] font-black text-amber-100 truncate flex items-center gap-0.5">
+                    <span className="text-[#ffd000]">#{idx + 1}</span>
+                    <span className="truncate">{p.name}</span>
+                    {speakingTokens[p.token] ? (
+                      <Mic className="w-2.5 h-2.5 text-lime-400 animate-pulse shrink-0" />
+                    ) : (
+                      peerMicStates[p.token] && (
+                        <Mic className="w-2.5 h-2.5 text-emerald-400/70 shrink-0" />
+                      )
+                    )}
                   </span>
                   <span
                     className={`font-arcade text-[11px] font-bold leading-none shrink-0 ${accent.text}`}

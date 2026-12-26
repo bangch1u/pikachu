@@ -2304,30 +2304,61 @@ export const App: React.FC = () => {
                         }`}
                       >
                         {p ? (
-                          <div className="space-y-0.5 min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              {isHost && (
-                                <Crown className="w-3.5 h-3.5 text-[#ffd000] shrink-0" />
-                              )}
-                              {accent && (
-                                <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${accent.dot}`}
-                                />
-                              )}
-                              <span className="font-extrabold text-xs sm:text-sm text-amber-100 truncate">
-                                {p.name} {isMeSlot && "(Bạn)"}
+                          <>
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                {isHost && (
+                                  <Crown className="w-3.5 h-3.5 text-[#ffd000] shrink-0" />
+                                )}
+                                {accent && (
+                                  <span
+                                    className={`w-2 h-2 rounded-full shrink-0 ${accent.dot}`}
+                                  />
+                                )}
+                                <span className="font-extrabold text-xs sm:text-sm text-amber-100 truncate">
+                                  {p.name} {isMeSlot && "(Bạn)"}
+                                </span>
+                                {voice.speakingTokens[p.token] ? (
+                                  <Mic className="w-3.5 h-3.5 text-lime-400 animate-pulse shrink-0" />
+                                ) : (isMeSlot
+                                    ? voice.micEnabled
+                                    : voice.peerMicStates[p.token]) ? (
+                                  <Mic className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+                                ) : null}
+                              </div>
+                              <span
+                                className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                  p.ready
+                                    ? "bg-lime-500/20 text-lime-300 border border-lime-500/40"
+                                    : "bg-[#3b1a04] text-[#b88635]"
+                                }`}
+                              >
+                                {p.ready ? "Đã sẵn sàng" : "Chưa sẵn sàng"}
                               </span>
                             </div>
-                            <span
-                              className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                p.ready
-                                  ? "bg-lime-500/20 text-lime-300 border border-lime-500/40"
-                                  : "bg-[#3b1a04] text-[#b88635]"
-                              }`}
-                            >
-                              {p.ready ? "Đã sẵn sàng" : "Chưa sẵn sàng"}
-                            </span>
-                          </div>
+                            {!isMeSlot && (
+                              <button
+                                type="button"
+                                onClick={() => voice.toggleMutePeer(p.token)}
+                                title={
+                                  voice.mutedPeers[p.token]
+                                    ? "Bật tiếng người này"
+                                    : "Tắt tiếng người này"
+                                }
+                                className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
+                                  voice.mutedPeers[p.token]
+                                    ? "bg-red-950/70 border-red-500/50 text-red-400"
+                                    : "bg-[#3b1a04] hover:bg-[#5c2a09] border-[#8c5219]/60 text-amber-200"
+                                }`}
+                              >
+                                {voice.mutedPeers[p.token] ? (
+                                  <VolumeX className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </>
                         ) : (
                           <div className="text-[#b88635] text-xs py-1 flex items-center gap-2">
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
