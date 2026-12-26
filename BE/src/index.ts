@@ -286,6 +286,14 @@ io.on("connection", (socket) => {
     }
   );
 
+  socket.on(
+    "room_chat",
+    (payload: { token: string; message: string }) => {
+      if (!payload?.token || typeof payload?.message !== "string") return;
+      roomManager.sendRoomChat(payload.token, payload.message);
+    }
+  );
+
   socket.on("disconnect", () => {
     roomManager.handleDisconnect(socket);
   });

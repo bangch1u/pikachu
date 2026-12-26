@@ -94,3 +94,12 @@ export interface RoomInvitePayload {
   level: number;
   sentAt: number;
 }
+
+export interface RoomChatMessage {
+  id: string;
+  senderToken: string;
+  senderName: string;
+  seat: PlayerSeat;
+  message: string;
+  timestamp: number;
+}

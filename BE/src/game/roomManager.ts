@@ -1498,6 +1498,34 @@ export class RoomManager {
     });
   }
 
+  private chatCooldowns = new Map<string, number>();
+
+  public sendRoomChat(fromToken: string, rawMessage: string) {
+    const room = this.getRoomByToken(fromToken);
+    if (!room) return;
+
+    const sender = room.players.find((p) => p.token === fromToken);
+    if (!sender) return;
+
+    const message = String(rawMessage ?? "").trim().slice(0, 200);
+    if (!message) return;
+
+    const now = Date.now();
+    const lastSent = this.chatCooldowns.get(fromToken) ?? 0;
+    if (now - lastSent < 800) return;
+    this.chatCooldowns.set(fromToken, now);
+
+    // Stateless relay: emit directly to room without storing messages in server memory
+    this.io.to(room.roomId).emit("room_chat", {
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      senderToken: sender.token,
+      senderName: sender.name,
+      seat: sender.seat,
+      message,
+      timestamp: now,
+    });
+  }
+
   public broadcastVoiceState(fromToken: string, micEnabled: boolean) {
     const room = this.getRoomByToken(fromToken);
     if (!room) return;

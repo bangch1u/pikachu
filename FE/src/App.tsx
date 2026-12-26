@@ -9,6 +9,7 @@ import {
   Loader2,
   LogOut,
   Maximize2,
+  MessageCircle,
   Mic,
   MicOff,
   Minimize2,
@@ -55,6 +56,7 @@ import {
 import { OnlineUsersPanel } from "./components/OnlineUsersPanel";
 import { PikachuBoard } from "./components/PikachuBoard";
 import { OpponentMiniBoard } from "./components/OpponentMiniBoard";
+import { RoomChat } from "./components/RoomChat";
 import {
   ClientRoomSnapshot,
   GameMode,
@@ -63,6 +65,7 @@ import {
   MaxPlayersOption,
   PlayerSeat,
   PublicOnlineUser,
+  RoomChatMessage,
   RoomInvitePayload,
 } from "./types/game";
 import { sfx } from "./utils/sound";
@@ -184,6 +187,29 @@ export const App: React.FC = () => {
   const [opponentGraceSeconds, setOpponentGraceSeconds] = useState<number | null>(null);
   const [onlineUsers, setOnlineUsers] = useState<PublicOnlineUser[]>([]);
   const [incomingInvite, setIncomingInvite] = useState<RoomInvitePayload | null>(null);
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [waitingTab, setWaitingTab] = useState<"setup" | "chat">("setup");
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+
+  const chatOpenRef = useRef(chatOpen);
+  const waitingTabRef = useRef(waitingTab);
+  const roomStatusRef = useRef<string | null>(null);
+  useEffect(() => {
+    chatOpenRef.current = chatOpen;
+  }, [chatOpen]);
+  useEffect(() => {
+    waitingTabRef.current = waitingTab;
+  }, [waitingTab]);
+  useEffect(() => {
+    roomStatusRef.current = room?.status ?? null;
+  }, [room?.status]);
+  useEffect(() => {
+    setChatMessages([]);
+    setUnreadChatCount(0);
+    setChatOpen(false);
+    setWaitingTab("setup");
+  }, [room?.roomId]);
 
   // Offline Classic Pikachu state
   const [offlineGame, setOfflineGame] = useState<OfflineGameState | null>(null);
@@ -213,6 +239,25 @@ export const App: React.FC = () => {
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  const handleSendRoomChat = useCallback(
+    (message: string) => {
+      if (!socketRef.current || !isConnected) return;
+      socketRef.current.emit("room_chat", {
+        token: playerToken,
+        message,
+      });
+    },
+    [isConnected, playerToken]
+  );
+
+  const handleToggleChatDrawer = useCallback(() => {
+    setChatOpen((prev) => {
+      const next = !prev;
+      if (next) setUnreadChatCount(0);
+      return next;
+    });
   }, []);
 
   const voicePeerTokens = useMemo(() => {
@@ -446,7 +491,19 @@ export const App: React.FC = () => {
       if (snapshot.status === "countdown") {
         setSelectedCell(null);
         setHintPair(null);
+        setChatOpen(false);
         sfx.tick();
+      }
+    });
+
+    socket.on("room_chat", (msg: RoomChatMessage) => {
+      setChatMessages((prev) => [...prev.slice(-49), msg]);
+      if (msg.senderToken !== playerToken) {
+        const isWaitingChatVisible =
+          roomStatusRef.current === "waiting" && waitingTabRef.current === "chat";
+        if (!chatOpenRef.current && !isWaitingChatVisible) {
+          setUnreadChatCount((c) => Math.min(99, c + 1));
+        }
       }
     });
 
@@ -1248,6 +1305,27 @@ export const App: React.FC = () => {
                   </button>
                 )}
 
+                {/* Room Chat (Mobile Landscape) */}
+                {!offlineGame && room && (
+                  <button
+                    type="button"
+                    onClick={handleToggleChatDrawer}
+                    title="Chat phòng"
+                    className={`relative w-8 h-8 rounded-lg border flex items-center justify-center active:scale-95 ${
+                      chatOpen
+                        ? "bg-[#ffd000] border-[#ffd000] text-[#2b1102]"
+                        : "bg-[#ffd000]/15 border-[#ffd000]/45 text-[#ffd000]"
+                    }`}
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    {unreadChatCount > 0 && !chatOpen && (
+                      <span className="absolute -top-1 -right-1 px-1 rounded-full bg-red-500 text-white text-[9px] font-black leading-tight">
+                        {unreadChatCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+
                 {/* Background Music (Original Kawai 2003 BGM) */}
                 <button
                   type="button"
@@ -1330,6 +1408,18 @@ export const App: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {chatOpen && !offlineGame && room && (
+              <div className="absolute right-12 bottom-2 z-40 w-72 sm:w-80 shadow-2xl">
+                <RoomChat
+                  messages={chatMessages}
+                  myToken={playerToken}
+                  onSendMessage={handleSendRoomChat}
+                  onClose={() => setChatOpen(false)}
+                  compact
+                />
+              </div>
+            )}
           </div>
         ) : (
           /* ---- DESKTOP & PORTRAIT CLASSIC LAYOUT ---- */
@@ -1562,6 +1652,35 @@ export const App: React.FC = () => {
                 </button>
               )}
 
+              {/* Room Chat Drawer Toggle (Online Only) */}
+              {!offlineGame && room && (
+                <button
+                  type="button"
+                  onClick={handleToggleChatDrawer}
+                  className={`relative group flex items-center gap-2 font-bold text-xs sm:text-base transition cursor-pointer ${
+                    chatOpen
+                      ? "text-[#ffd000]"
+                      : "text-[#d9a441] hover:text-[#ffd000]"
+                  }`}
+                >
+                  <span
+                    className={`relative w-7 h-7 rounded-full border flex items-center justify-center group-hover:scale-110 transition ${
+                      chatOpen
+                        ? "bg-[#ffd000] border-[#ffd000] text-[#2b1102]"
+                        : "bg-[#ffd000]/15 border-[#ffd000]/40 text-[#ffd000]"
+                    }`}
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    {unreadChatCount > 0 && !chatOpen && (
+                      <span className="absolute -top-1 -right-1 px-1 rounded-full bg-red-500 text-white text-[9px] font-black leading-tight">
+                        {unreadChatCount}
+                      </span>
+                    )}
+                  </span>
+                  <span>Chat</span>
+                </button>
+              )}
+
               {/* 0. Original Kawai 2003 Background Music Toggle */}
               <button
                 type="button"
@@ -1682,6 +1801,17 @@ export const App: React.FC = () => {
                 <span>Về sảnh</span>
               </button>
             </div>
+
+            {chatOpen && !offlineGame && room && (
+              <div className="fixed right-3 bottom-14 z-40 w-80 sm:w-96 shadow-2xl">
+                <RoomChat
+                  messages={chatMessages}
+                  myToken={playerToken}
+                  onSendMessage={handleSendRoomChat}
+                  onClose={() => setChatOpen(false)}
+                />
+              </div>
+            )}
           </div>
         )
       ) : null}
@@ -2027,6 +2157,49 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
+              {/* Waiting Room Tabs: Setup vs Chat */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#1a0901]/80 border border-[#61330e]">
+                <button
+                  type="button"
+                  onClick={() => setWaitingTab("setup")}
+                  className={`py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                    waitingTab === "setup"
+                      ? "bg-[#ffd000] text-[#2b1102] shadow"
+                      : "text-amber-200/80 hover:text-amber-100"
+                  }`}
+                >
+                  Phòng Chờ ({room.players.length}/{room.maxPlayers})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWaitingTab("chat");
+                    setUnreadChatCount(0);
+                  }}
+                  className={`py-1.5 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    waitingTab === "chat"
+                      ? "bg-[#ffd000] text-[#2b1102] shadow"
+                      : "text-amber-200/80 hover:text-amber-100"
+                  }`}
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Chat Phòng</span>
+                  {unreadChatCount > 0 && waitingTab !== "chat" && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px] font-black">
+                      {unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {waitingTab === "chat" ? (
+                <RoomChat
+                  messages={chatMessages}
+                  myToken={playerToken}
+                  onSendMessage={handleSendRoomChat}
+                />
+              ) : (
+                <>
               {/* Room Capacity (2 vs 4 players) + Mode Switcher */}
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2">
@@ -2246,6 +2419,8 @@ export const App: React.FC = () => {
                 >
                   {me?.ready ? "Hủy Sẵn Sàng" : "SẴN SÀNG!"}
                 </button>
+              )}
+                </>
               )}
             </div>
 
