@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffd000" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#2b1102" />
+  <circle cx="32" cy="32" r="24" fill="url(#bg)" stroke="#fff3c4" stroke-width="2.5" />
+  <!-- Pikachu ears -->
+  <path d="M15 22 L10 7 L24 14 Z" fill="#ffd000" stroke="#2b1102" stroke-width="2" stroke-linejoin="round" />
+  <path d="M10 7 L17 10.5 L12.5 14.5 Z" fill="#2b1102" />
+  <path d="M49 22 L54 7 L40 14 Z" fill="#ffd000" stroke="#2b1102" stroke-width="2" stroke-linejoin="round" />
+  <path d="M54 7 L47 10.5 L51.5 14.5 Z" fill="#2b1102" />
+  <!-- Eyes -->
+  <circle cx="24" cy="30" r="3.4" fill="#1a0901" />
+  <circle cx="23" cy="29" r="1.1" fill="#ffffff" />
+  <circle cx="40" cy="30" r="3.4" fill="#1a0901" />
+  <circle cx="39" cy="29" r="1.1" fill="#ffffff" />
+  <!-- Cheeks -->
+  <circle cx="17.5" cy="36.5" r="4" fill="#ef4444" />
+  <circle cx="46.5" cy="36.5" r="4" fill="#ef4444" />
+  <!-- Nose & Smile -->
+  <polygon points="32,33.5 30,35.5 34,35.5" fill="#1a0901" />
+  <path d="M27.5 38.5 Q30 41 32 38.5 Q34 41 36.5 38.5" fill="none" stroke="#1a0901" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
